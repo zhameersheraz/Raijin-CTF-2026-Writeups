@@ -38,7 +38,7 @@ Every challenge is written up: the background, the analysis, the commands, the f
 
 #### Adversarial Machine Learning (1)
 
-- [Second-Order Shadows](writeups/Adversarial Machine Learning/second-order-shadows.md) · 200 points
+- [Second-Order Shadows](<writeups/Adversarial Machine Learning/second-order-shadows.md>) · 200 points
 
 #### Cloud (1)
 
