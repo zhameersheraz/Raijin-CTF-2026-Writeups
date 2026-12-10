@@ -5,9 +5,10 @@
 <h1 align="center">RAIJIN CTF 2026 Write-ups</h1>
 
 <p align="center">
-  Forty-five write-ups from the sixty-one challenges worked at
+  Forty-five write-ups from the sixty-one challenges solved at
   <a href="https://raijin-ctf-2026.online/">RAIJIN CTF 2026</a>, by
-  <b>Zeraxis</b>, player <code>zshrc</code>.
+  <b>Zeraxis</b>, player <code>zshrc</code>. The event ran more than that,
+  and forty-five of the sixty-one are written up here.
 </p>
 
 <p align="center">
@@ -26,7 +27,7 @@
 
 | | |
 | --- | --- |
-| Write-ups | **45** of 61 solves |
+| Write-ups | **45** of the **61** challenges solved |
 | Points | **11000** |
 | Rank | **18th** |
 | Team | Zeraxis, one player, `zshrc` |
