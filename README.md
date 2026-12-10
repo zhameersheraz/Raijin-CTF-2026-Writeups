@@ -124,6 +124,7 @@ Every challenge is written up: the background, the analysis, the commands, the f
 | `tools/html_to_md.py` | Turns the site pages into the markdown under `writeups/` |
 | `tools/gen_index.py` | Rebuilds the catalogue in this README and in `docs/` |
 | `tools/check_copy.py` | Checks that the copy has not drifted back into boasting |
+| `tools/prep_docs.py` | Prepares the pictures in `docs/` from the scoreboard screenshot |
 | `docs/` | The pictures in this README |
 
 The site holds the words and the markdown is generated from it. Edit the site, run the generator, commit both.
