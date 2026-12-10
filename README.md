@@ -142,7 +142,7 @@ npx serve site
 python tools/html_to_md.py
 ```
 
-It reads `site/writeups/*.html` and writes `writeups/<Category>/<slug>.md`, with the image paths rewritten to point at `site/assets/`.
+It reads `site/writeups/*.html` and writes `writeups/<Category>/<slug>.md`, with the image paths rewritten to point at `site/assets/`. The catalogue in this README is rebuilt by `python tools/gen_index.py`, and `python tools/check_copy.py` fails if the site copy drifts back into boasting.
 
 ## Deploying
 
