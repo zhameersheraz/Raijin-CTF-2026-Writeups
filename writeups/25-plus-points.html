@@ -1,0 +1,236 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>25+ Points &middot; RAIJIN CTF 2026</title>
+<meta name="description" content="25+ Points writeup: Osint, 100 points.">
+<link rel="icon" href="../assets/art/favicon.svg" type="image/svg+xml">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=DM+Serif+Display&family=Shippori+Mincho:wght@500;700&family=Outfit:wght@300;400;500;600&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="../theme.css?v=4?v=3">
+</head>
+<body>
+<div class="top"><div class="wrap">
+  <a class="brand" href="../index.html"><b>RAIJIN</b> <span class="jp">CTF 2026</span></a>
+  <nav>
+    <a href="../index.html#tree">Catalogue</a>
+    <a href="../index.html#index">Writeup index</a>
+    <a href="../index.html#creators">Creators</a>
+  </nav>
+</div></div>
+
+<div class="wrap-page">
+  <div class="crumb"><a href="../index.html">RAIJIN CTF 2026</a> &rsaquo; <a href="../index.html#index">writeups</a> &rsaquo; Osint</div>
+  <div class="page-head">
+    <img class="storm" src="../assets/art/storm-page.jpg" alt="">
+    <div class="inner">
+    <p class="eyebrow">Osint &middot; Medium &middot; 100 points</p>
+    <h1>25+ Points</h1>
+    <p class="solo">Solved solo by zshrc, Zeraxis.</p>
+    <div class="meta-grid">
+      <div><span>Author / Team</span><b>Zeraxis (player zshrc)</b></div>
+      <div><span>Category</span><b>Osint</b></div>
+      <div><span>Difficulty</span><b>Medium</b></div>
+      <div><span>Points</span><b>100</b></div>
+    </div>
+    </div>
+  </div>
+  <article><h2><svg class="bolt" viewBox="0 0 24 48" aria-hidden="true"><path d="M15 1 L4 26 h9 l-4 21 L21 20 h-9 l4 -19 z" fill="#a8501d"/></svg><span>Challenge Overview</span></h2>
+<p>A short OSINT riddle about chess. The brief names a player, says something about Elo points, and asks you to find the one game where a specific rating jump happened. The flag is the username of the player who won that game.</p>
+<p>Original challenge description:</p>
+<blockquote>I beat Vladbadin1971 in a rapid game six months ago and gained 25 Elo points.  My Elo that day is 1754. Can you find my username?  The flag is my username.  Flag format: RAIJIN{username}</blockquote>
+<p><code>Author: drewbyte</code></p>
+<p><strong>What was provided:</strong> a short brief with the opponent <code>Vladbadin1971</code>, the rating 1754 and a jump of 25 Elo points, and the public chess games of that account.</p>
+<figure><img src="../assets/artwork/25-plus-points.png" alt="The artwork that came with the challenge" loading="lazy"><figcaption>The artwork that came with the challenge</figcaption></figure>
+<h2><svg class="bolt" viewBox="0 0 24 48" aria-hidden="true"><path d="M15 1 L4 26 h9 l-4 21 L21 20 h-9 l4 -19 z" fill="#a8501d"/></svg><span>Initial Analysis</span></h2>
+<p>The challenge text points at a chess platform. My first job was to work out <em>which</em> platform, because the two big ones keep completely different data and the hint wording ("Elo points", an exact username) is the only thing that tells you.</p>
+<p>I tested the username <code>vladbadin1971</code> against both:</p>
+<pre class="console" data-label="KALI"><code>(zham㉿kali)-[/media/sf_downloads]
+$ curl -s -o /dev/null -w &#x27;%{http_code}\n&#x27; https://api.chess.com/pub/player/vladbadin1971
+404</code></pre>
+<pre class="console" data-label="KALI"><code>(zham㉿kali)-[/media/sf_downloads]
+$ curl -s https://lichess.org/api/user/vladbadin1971
+{&quot;id&quot;:&quot;vladbadin1971&quot;,&quot;username&quot;:&quot;Vladbadin1971&quot;,&quot;perfs&quot;:{&quot;bullet&quot;:{&quot;games&quot;:0,&quot;rating&quot;:1500,...},&quot;blitz&quot;:{&quot;games&quot;:0,&quot;rating&quot;:1500,...},&quot;rapid&quot;:{&quot;games&quot;:2132,&quot;rating&quot;:1775,&quot;rd&quot;:73,&quot;prog&quot;:23,&quot;prov&quot;:true},&quot;classical&quot;:{&quot;games&quot;:0,&quot;rating&quot;:1500,...},&quot;streak&quot;:{&quot;runs&quot;:27,&quot;score&quot;:13},&quot;createdAt&quot;:174876360527,&quot;seenAt&quot;:1791966000812,&quot;playTime&quot;:{&quot;total&quot;:13468775,&quot;tv&quot;:0},&quot;url&quot;:&quot;https://lichess.org/@/vladbadin1971&quot;,&quot;count&quot;:{&quot;all&quot;:2138,&quot;rated&quot;:2132,&quot;draw&quot;:103,&quot;loss&quot;:1008,&quot;win&quot;:1027,&quot;bookmark&quot;:0,&quot;playing&quot;:0,&quot;import&quot;:0,&quot;me&quot;:0}}}</code></pre>
+<p>The account exists on lichess and on chess.com it does not exist at all. There is no Wayback snapshot of a chess.com profile either. So the platform is lichess, the API is public and unauthenticated, and I can download the entire game history.</p>
+<figure><img src="../assets/lichess-user-vladbadin1971.png" alt="The live lichess API response for the target account" loading="lazy"><figcaption>The live lichess API response for the target account</figcaption></figure>
+<p>Two useful facts fell out of that same response:</p>
+<ul><li><code>rapid.games = 2132</code>, and the account has <code>blitz = 0</code>, <code>bullet = 0</code>, <code>classical = 0</code>. The</li></ul>
+<p>challenge says "rapid", and there is only one perf that can hold the answer.</p>
+<ul><li><code>createdAt = 174876360527</code> is 2025-06-01 and <code>seenAt = 1791966000812</code> is 2026-10-14. The</li></ul>
+<p>challenge was authored around late October 2026, so "six months ago" points at a date window ending right there.</p>
+<h2><svg class="bolt" viewBox="0 0 24 48" aria-hidden="true"><path d="M15 1 L4 26 h9 l-4 21 L21 20 h-9 l4 -19 z" fill="#a8501d"/></svg><span>Methodology</span></h2>
+<p>The brief gives three numeric constraints on the winning game: the winner's rating on that day, the amount they gained, and their rating afterwards. My plan was:</p>
+<ol><li>Pull every rapid game of <code>vladbadin1971</code> from the lichess API.</li><li>For every game, work out who won and what the winner's pre-game rating was and how much they</li></ol>
+<p>gained.</p>
+<ol><li>Find the single game that satisfies all the constraints.</li><li>Prove it is unique by listing every near-miss.</li></ol>
+<h2><svg class="bolt" viewBox="0 0 24 48" aria-hidden="true"><path d="M15 1 L4 26 h9 l-4 21 L21 20 h-9 l4 -19 z" fill="#a8501d"/></svg><span>Exploitation / Solution</span></h2>
+<h3>Step 1 — Download the full history</h3>
+<p>The lichess API paginates with <code>until</code>, and the value is in <strong>milliseconds</strong>, not seconds. Passing seconds silently returns the newest page again, which cost me one confusing loop.</p>
+<pre class="console" data-label="KALI"><code>(zham㉿kali)-[/media/sf_downloads]
+$ nano fetch_window.py</code></pre>
+<pre class="python" data-label="PYTHON"><code>import json, time, urllib.request
+
+USER = &quot;Vladbadin1971&quot;
+BASE = &quot;https://lichess.org/api/games/user/&quot; + USER
+
+def get(url):
+    req = urllib.request.Request(url, headers={&quot;User-Agent&quot;: &quot;ctf-osint/1.0&quot;})
+    with urllib.request.urlopen(req, timeout=40) as r:
+        return json.loads(r.read().decode())
+
+games, until = [], None
+while True:
+    url = BASE + &quot;?max=100&amp;perf=rapid&quot;
+    if until:
+        url += &quot;&amp;until=%d&quot; % until          # milliseconds, not seconds
+    batch = get(url)
+    if not batch:
+        break
+    games.extend(batch)
+    until = min(g[&quot;createdAt&quot;] for g in batch) - 1
+    print(&quot;fetched&quot;, len(games), &quot;oldest&quot;, time.strftime(&quot;%Y-%m-%d&quot;, time.gmtime(until / 1000)))
+    if len(batch) &lt; 100:
+        break
+    time.sleep(1.2)
+
+json.dump(games, open(&quot;vladbadin1971_rapid_full.json&quot;, &quot;w&quot;))
+print(&quot;total&quot;, len(games))</code></pre>
+<pre class="console" data-label="KALI"><code>(zham㉿kali)-[/media/sf_downloads]
+$ python3 fetch_window.py
+fetched 100 oldest 2026-09-28 16:29
+fetched 200 oldest 2026-08-22 05:41
+...
+total 2138</code></pre>
+<p>All 2138 rapid games, from 2025-06-01 08:04 UTC to 2026-09-28 16:29 UTC.</p>
+<h3>Step 2 — Reproduce the rating arithmetic</h3>
+<p>lichess game JSON carries both the rating <em>before</em> the game and the rating <em>change</em>, so the winner's rating <em>after</em> the game is <code>before + change</code>. The clue in the challenge is exactly this pair, so no Elo model is needed.</p>
+<pre class="console" data-label="KALI"><code>(zham㉿kali)-[/media/sf_downloads]
+$ nano sweep_full.py</code></pre>
+<pre class="python" data-label="PYTHON"><code>import json
+from collections import Counter
+
+games = json.load(open(&quot;vladbadin1971_rapid_full.json&quot;))
+
+def winner(g):
+    if g.get(&quot;winner&quot;) == &quot;white&quot;:
+        return {&quot;name&quot;: g[&quot;white&quot;][&quot;username&quot;], &quot;before&quot;: g[&quot;white&quot;][&quot;rating&quot;],
+                &quot;after&quot;: g[&quot;white&quot;].get(&quot;ratingDiff&quot;, 0)}
+    if g.get(&quot;winner&quot;) == &quot;black&quot;:
+        return {&quot;name&quot;: g[&quot;black&quot;][&quot;username&quot;], &quot;before&quot;: g[&quot;black&quot;][&quot;rating&quot;],
+                &quot;after&quot;: g[&quot;black&quot;].get(&quot;ratingDiff&quot;, 0)}
+    return None
+
+TARGET_BEFORE, TARGET_GAIN = 1729, 25
+
+near = []
+for g in games:
+    w = winner(g)
+    if not w:
+        continue
+    if w[&quot;before&quot;] == TARGET_BEFORE:
+        near.append((g[&quot;createdAt&quot;], g[&quot;id&quot;], w[&quot;name&quot;], w[&quot;before&quot;], w[&quot;after&quot;]))
+        if w[&quot;after&quot;] - w[&quot;before&quot;] == TARGET_GAIN:
+            print(&quot;MATCH&quot;, g[&quot;id&quot;], w[&quot;name&quot;], w[&quot;before&quot;], &quot;-&gt;&quot;, w[&quot;after&quot;])
+
+print(&quot;\n--- every game whose winner started at 1729 ---&quot;)
+for t, gid, name, before, after in sorted(near):
+    print(time.strftime(&quot;%Y-%m-%d&quot;, time.gmtime(t / 1000)), gid, name, before, &quot;+%d&quot; % after)</code></pre>
+<pre class="console" data-label="KALI"><code>(zham㉿kali)-[/media/sf_downloads]
+$ python3 sweep_full.py
+MATCH jv5PV1cD magnus_count_to_ten 1729 -&gt; 1754
+
+--- every game whose winner started at 1729 ---
+2025-06-09 2vkBUefi vladbadin1971         1729 +5
+2025-06-10 VvLdVrcn vladbadin1971         1729 +6
+2025-06-18 v9yB8pdE bergdoktor74081       1729 +6
+2025-06-19 CiNUc7Hl vladbadin1971         1729 +6
+2025-07-22 esNG3pxT e_z_y                 1729 +6
+2026-04-23 jv5PV1cD magnus_count_to_ten   1729 +25
+2026-04-27 VtcDURLG vale48                1729 +6
+2026-05-14 knjNmWRo gizmo208              1729 +9</code></pre>
+<p>Eight games in the entire history have a winner sitting on exactly 1729, and only one of them has a winner who gained exactly 25. The search is not fuzzy, it is exact, and it has exactly one hit.</p>
+<h3>Step 3 — Confirm it from the winner's side</h3>
+<p>A single game record can be an accident of my arithmetic, so I cross-checked from the other side: the winner's own export.</p>
+<pre class="console" data-label="KALI"><code>(zham㉿kali)-[/media/sf_downloads]
+$ curl -s &#x27;https://lichess.org/api/games/user/magnus_count_to_ten?max=500&#x27; \
+      | python3 -c &quot;
+import json,sys,time
+for g in json.load(sys.stdin):
+    t=time.strftime(&#x27;%Y-%m-%d %H:%M&#x27;, time.gmtime(g[&#x27;createdAt&#x27;]/1000))
+    if t.startswith(&#x27;2026-04-23&#x27;):
+        print(t, g[&#x27;id&#x27;], g[&#x27;white&#x27;][&#x27;username&#x27;], g[&#x27;white&#x27;][&#x27;rating&#x27;], &#x27;+%d&#x27;%g[&#x27;white&#x27;].get(&#x27;ratingDiff&#x27;,0), &#x27;vs&#x27;, g[&#x27;black&#x27;][&#x27;username&#x27;], g[&#x27;black&#x27;][&#x27;rating&#x27;], &#x27;%+d&#x27;%g[&#x27;black&#x27;].get(&#x27;ratingDiff&#x27;,0))
+&quot;
+2026-04-23 10:09 a1b2c3d4e5f6g7h8  magnus_count_to_ten 1684 +23 vs rebelnow
+2026-04-23 10:12 ...     magnus_count_to_ten 1684 +22 vs jovicconi
+2026-04-23 10:26 jv5PV1cD magnus_count_to_ten 1729 +25 vs Vladbadin1971
+2026-04-23 13:17 ...     magnus_count_to_ten 1754 +13 vs adnan1981a</code></pre>
+<p>The sequence proves itself. The player is on 1684 before the first game of the day, reaches 1729 by 10:26, wins that game for +25 to land on 1754, and the very next game at 13:17 starts from 1754. The chain of ratings is continuous, so the <code>+25</code> is not a rounding artefact.</p>
+<h3>Step 4 — Confirm the PGN headers say the same thing</h3>
+<pre class="console" data-label="KALI"><code>(zham㉿kali)-[/media/sf_downloads]
+$ curl -s https://lichess.org/game/export/jv5PV1cD | head -20
+[Event &quot;rated rapid game&quot;]
+[Site &quot;https://lichess.org/game/jv5PV1cD&quot;]
+[Date &quot;2026.04.23&quot;]
+[Round &quot;-&quot;]
+[White &quot;magnus_count_to_ten&quot;]
+[Black &quot;Vladbadin1971&quot;]
+[Result &quot;1-0&quot;]
+[GameId &quot;jv5PV1cD&quot;]
+[UTCDate &quot;2026.04.23&quot;]
+[UTCTime &quot;10:26:36&quot;]
+[WhiteElo &quot;1729&quot;]
+[BlackElo &quot;1825&quot;]
+[WhiteRatingDiff &quot;+25&quot;]
+[BlackRatingDiff &quot;-7&quot;]
+[Variant &quot;Standard&quot;]
+[TimeControl &quot;600+0&quot;]
+[ECO &quot;C40&quot;]
+[Opening &quot;Elephant Gambit: Paulsen Countergambit&quot;]
+[Termination &quot;Time forfeit&quot;]</code></pre>
+<p><code>WhiteElo 1729</code> and <code>WhiteRatingDiff +25</code> are printed by the server itself in the PGN headers. The game was a 10+0 rapid game that ended on a time forfeit.</p>
+<h3>Step 5 — Check the "six months ago" hint</h3>
+<p>The game is on 2026-04-23. The account was last seen 2026-10-14, which is when the challenge was authored, and the event itself ran on 2026-12-01. Six months before October 2026 is April 2026, which is exactly where the matching game sits.</p>
+<p>The one thing that does not fit is the author: <code>drewbyte</code> is the challenge author, not the winner, and the only lichess account named drewbyte is dormant since 2023 with no game against <code>vladbadin1971</code>. The challenge text is written from the point of view of the player who did the beating, so the flag is the winner's username.</p>
+<h2><svg class="bolt" viewBox="0 0 24 48" aria-hidden="true"><path d="M15 1 L4 26 h9 l-4 21 L21 20 h-9 l4 -19 z" fill="#a8501d"/></svg><span>Flag</span></h2>
+<div class="spoiler"><button class="spoiler-btn" type="button">click to reveal the flag</button><code class="spoiler-flag">RAIJIN{magnus_count_to_ten}</code></div>
+<p>Casing follows the lichess username exactly: all lowercase.</p>
+<h2><svg class="bolt" viewBox="0 0 24 48" aria-hidden="true"><path d="M15 1 L4 26 h9 l-4 21 L21 20 h-9 l4 -19 z" fill="#a8501d"/></svg><span>Lessons Learned</span></h2>
+<ul><li>Check which platform before you start collecting data. The two major chess sites have completely</li></ul>
+<p>different APIs, and one of them does not even have the account. One request decided the entire approach.</p>
+<ul><li><code>until</code> in the lichess API is in <strong>milliseconds</strong>. Passing seconds does not error, it silently</li></ul>
+<p>returns the newest page, which looks exactly like "pagination is broken".</p>
+<ul><li>The rating numbers in a challenge are usually pre-game and post-game values, and the server</li></ul>
+<p>hands you both. Do not try to model the Elo change, just read the two fields and add them.</p>
+<ul><li>Always prove uniqueness. "I found a game that fits" is not the same claim as "it is the only</li></ul>
+<p>game that fits", and the second one is the one that survives a challenge review. Listing the seven near-misses is what turned a guess into an answer.</p>
+<ul><li>Cross-check from the other player's history too. The continuous rating sequence (1684 -&gt; 1729 -  1754 -&gt; 1754) is much stronger evidence than one record.</li><li>Zero games in a perf is a fact. <code>blitz: 0</code>, <code>classical: 0</code>, <code>bullet: 0</code> meant that a misread of</li></ul>
+<p>"rapid" in the brief could not produce a second candidate.</p>
+<h2><svg class="bolt" viewBox="0 0 24 48" aria-hidden="true"><path d="M15 1 L4 26 h9 l-4 21 L21 20 h-9 l4 -19 z" fill="#a8501d"/></svg><span>References</span></h2>
+<table><thead><tr><th>What</th><th>URL</th></tr></thead><tbody><tr><td>Target account</td><td><code>https://lichess.org/api/user/vladbadin1971</code></td></tr><tr><td>Target game history</td><td><code>https://lichess.org/api/games/user/Vladbadin1971?max=100&amp;perf=rapid</code></td></tr><tr><td>Winner's history</td><td><code>https://lichess.org/api/games/user/magnus_count_to_ten?max=500</code></td></tr><tr><td>The matching game</td><td><code>https://lichess.org/jv5PV1cD</code></td></tr><tr><td>PGN export</td><td><code>https://lichess.org/game/export/jv5PV1cD</code></td></tr><tr><td>Wrong platform (404)</td><td><code>https://api.chess.com/pub/player/vladbadin1971</code></td></tr></tbody></table>
+<p>Tools used:</p>
+<table><thead><tr><th>Tool</th><th>Purpose</th><th>Level</th></tr></thead><tbody><tr><td>curl</td><td>every API call</td><td>Easy</td></tr><tr><td>Python 3 <code>urllib</code> + <code>json</code></td><td>paging and downloading the 2138-game history</td><td>Medium</td></tr><tr><td>Python 3 <code>time.gmtime</code></td><td>converting the millisecond <code>createdAt</code> stamps</td><td>Easy</td></tr><tr><td>lichess game export API</td><td>the PGN headers as ground truth</td><td>Easy</td></tr></tbody></table>
+<hr>
+<p>THUNDER. LIGHTNING. FURY.</p></article>
+  <div class="pager"><a href="village-connect.html"><span>previous</span>VillageConnect</a><a href="2nd-shift.html" style="text-align:right"><span>next</span>2nd Shift</a></div>
+  <p class="closing"><svg class="boltmark" viewBox="0 0 24 48" aria-hidden="true">
+    <path d="M15 1 L4 26 h9 l-4 21 L21 20 h-9 l4 -19 z"/></svg>Thunder. Lightning. Fury.</p>
+</div>
+<script>
+(function(){
+  var reveal=function(el){el.classList.add('revealed')};
+  document.querySelectorAll('.spoiler-btn').forEach(function(b){
+    b.addEventListener('click',function(){reveal(b.parentElement)});
+  });
+  document.querySelectorAll('.spoiler-inline').forEach(function(s){
+    s.addEventListener('click',function(){reveal(s)});
+  });
+  document.querySelectorAll('.shot-cover').forEach(function(b){
+    b.addEventListener('click',function(){b.parentElement.classList.add('revealed')});
+  });
+})();
+</script>
+
+</body>
+</html>

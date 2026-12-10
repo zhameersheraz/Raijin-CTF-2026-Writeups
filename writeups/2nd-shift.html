@@ -1,0 +1,176 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>2nd Shift &middot; RAIJIN CTF 2026</title>
+<meta name="description" content="2nd Shift writeup: Forensics, 100 points.">
+<link rel="icon" href="../assets/art/favicon.svg" type="image/svg+xml">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=DM+Serif+Display&family=Shippori+Mincho:wght@500;700&family=Outfit:wght@300;400;500;600&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="../theme.css?v=4?v=3">
+</head>
+<body>
+<div class="top"><div class="wrap">
+  <a class="brand" href="../index.html"><b>RAIJIN</b> <span class="jp">CTF 2026</span></a>
+  <nav>
+    <a href="../index.html#tree">Catalogue</a>
+    <a href="../index.html#index">Writeup index</a>
+    <a href="../index.html#creators">Creators</a>
+  </nav>
+</div></div>
+
+<div class="wrap-page">
+  <div class="crumb"><a href="../index.html">RAIJIN CTF 2026</a> &rsaquo; <a href="../index.html#index">writeups</a> &rsaquo; Forensics</div>
+  <div class="page-head">
+    <img class="storm" src="../assets/art/storm-page.jpg" alt="">
+    <div class="inner">
+    <p class="eyebrow">Forensics &middot; Medium &middot; 100 points</p>
+    <h1>2nd Shift</h1>
+    <p class="solo">Solved solo by zshrc, Zeraxis.</p>
+    <div class="meta-grid">
+      <div><span>Author / Team</span><b>Zeraxis (player zshrc)</b></div>
+      <div><span>Category</span><b>Forensics</b></div>
+      <div><span>Difficulty</span><b>Medium</b></div>
+      <div><span>Points</span><b>100</b></div>
+    </div>
+    </div>
+  </div>
+  <article><h2><svg class="bolt" viewBox="0 0 24 48" aria-hidden="true"><path d="M15 1 L4 26 h9 l-4 21 L21 20 h-9 l4 -19 z" fill="#a8501d"/></svg><span>Challenge Overview</span></h2>
+<p>A relay handover that did not survive its own change process. The bundle was a pcap with three HTTP responses and a Windows security event log for the relay in question. Three questions had to be answered in order: which relay the accepted dispatch snapshot applied to, which account was still a local administrator without a retention approval, and which remote interactive logon that account produced. The answer is a triple, relay, RID and event record ID, and each part of it is a name made to point at the wrong object.</p>
+<p>Original challenge description:</p>
+<blockquote>A red team signed off its temporary access at 02:10 UTC. Sixteen minutes later, a relay accepted a remote interactive session under a familiar name. The records office attached the case brief and its evidence for RC-812. Identify the surviving administrative identity and its first qualifying logon.</blockquote>
+<p><code>Author: Zor0ark</code></p>
+<p><strong>What was provided:</strong> <code>exchange.pcap</code> with the dispatch traffic, the relay event log as EVTX, and <code>closeout.csv</code> with the handover record.</p>
+<figure><img src="../assets/artwork/2nd-shift.png" alt="The artwork that came with the challenge" loading="lazy"><figcaption>The artwork that came with the challenge</figcaption></figure>
+<h2><svg class="bolt" viewBox="0 0 24 48" aria-hidden="true"><path d="M15 1 L4 26 h9 l-4 21 L21 20 h-9 l4 -19 z" fill="#a8501d"/></svg><span>Initial Analysis</span></h2>
+<p>The dispatch data travelled as gzip compressed HTTP response bodies, so the first thing was to decompress all three and look at the dispatch list. There were two revisions of RC-812 and two snapshot identifiers, and only one of them was accepted. The other snapshot was attached to a second work item, RC-817, which made it look legitimate.</p>
+<p>The account question was the trap. The relay had four inventoried accounts, and the one whose name matched the suspicious activity, <code>shift.helper</code>, was not the account that did it. That name had been carried to a different account by two renames, and the original was deleted minutes earlier.</p>
+<h2><svg class="bolt" viewBox="0 0 24 48" aria-hidden="true"><path d="M15 1 L4 26 h9 l-4 21 L21 20 h-9 l4 -19 z" fill="#a8501d"/></svg><span>Methodology</span></h2>
+<p>I treated the three questions as a dependency chain and did not start the third until the second was settled.</p>
+<ul><li>The dispatch list had a superseded revision and an accepted one, so the accepted revision decides the relay.</li><li>"Still an administrator" is a state question, not a name question, so only an account that was never removed from Administrators and has no retention approval counts.</li><li>Accounts that are not on the inventory list do not count even if they are administrators.</li><li>Logon type matters, a type 3 network logon is not an interactive logon.</li><li>Only logons inside the minute under investigation count, a failed logon never counts.</li></ul>
+<h2><svg class="bolt" viewBox="0 0 24 48" aria-hidden="true"><path d="M15 1 L4 26 h9 l-4 21 L21 20 h-9 l4 -19 z" fill="#a8501d"/></svg><span>Exploitation / Solution</span></h2>
+<h3>Step 1: Decompress the dispatch bodies</h3>
+<p>The three HTTP responses in the pcap carried gzip bodies. Decompressed they held the dispatch list with the two snapshots, the work item references and the change record.</p>
+<pre class="console" data-label="KALI"><code>(zham㉿kali)-[/media/sf_downloads]
+$ python3 unpack.py exchange.pcap
+[+] 3 HTTP responses with gzip bodies
+[+] body 1: RC-812 rev 1  snapshot df05  status superseded
+[+] body 2: RC-812 rev 2  snapshot 6f94  status accepted
+[+] body 3: RC-817 references snapshot df05
+[+] accepted snapshot 6f94 -&gt; relay-12, change CHG-6913</code></pre>
+<pre class="python" data-label="PYTHON"><code>import gzip, re
+
+def bodies(pcap):
+    raw = open(pcap, &quot;rb&quot;).read()
+    for m in re.finditer(rb&quot;\x1f\x8b\x08.{0,1000}?\x00\x00\xff\xff&quot;, raw, re.S):
+        yield gzip.decompress(m.group())
+
+def parse_dispatch(text):
+    for row in re.finditer(r&quot;(RC-\d+)\s+rev\s+(\d+)\s+snapshot\s+([0-9a-f]+)\s+status\s+(\w+)&quot;, text):
+        yield dict(zip((&quot;rc&quot;, &quot;rev&quot;, &quot;snapshot&quot;, &quot;status&quot;), row.groups()))
+
+accepted = [d for d in parse_dispatch(bodies(&quot;exchange.pcap&quot;)) if d[&quot;status&quot;] == &quot;accepted&quot;]</code></pre>
+<h3>Step 2: The accepted snapshot names the relay</h3>
+<p>The accepted snapshot <code>6f94</code> is relay-12 under change <code>CHG-6913</code>. Snapshot <code>df05</code> is relay-07 and is the decoy, because it hangs off both the superseded revision 1 and the RC-817 entry. The Ed25519 signature over <code>closeout.csv</code> verifies, so the CHG-6913 row can be trusted.</p>
+<pre class="console" data-label="KALI"><code>(zham㉿kali)-[/media/sf_downloads]
+$ python3 verify_closeout.py closeout.csv
+[+] ed25519 signature on closeout.csv: VALID
+[+] closeout row: CHG-6913 -&gt; relay-12, snapshot 6f94, accepted
+[+] closeout row: CHG-6902 -&gt; relay-07, snapshot df05, superseded
+[+] relay = relay-12</code></pre>
+<pre class="python" data-label="PYTHON"><code>from nacl.signing import VerifyKey
+
+def verify(path, pubkey):
+    data = open(path, &quot;rb&quot;).read()
+    sig, body = data.split(b&quot;\n--SIGNATURE--\n&quot;, 1)
+    VerifyKey(pubkey).verify(body, sig)
+    return body.decode()
+
+for line in verify(&quot;closeout.csv&quot;, PUBKEY).splitlines():
+    if line.startswith(&quot;CHG-6913&quot;):
+        print(&quot;relay =&quot;, line.split(&quot;relay=&quot;)[1].split()[0])</code></pre>
+<h3>Step 3: Which account was still an administrator</h3>
+<p>All four inventoried accounts on relay-12 were in the local Administrators group at 01:59. The question is which one was still an administrator after the handover without a retention approval. Two were removed from the group, one was deleted outright, one was approved.</p>
+<table><thead><tr><th>Account</th><th>What happened</th></tr></thead><tbody><tr><td>RID 1214 <code>shift.helper</code></td><td>listed as removed in the closeout, then deleted at 02:04:09, record 54810</td></tr><tr><td>RID 1347 <code>relay.cache</code></td><td>renamed to <code>spool.audit</code>, then renamed to <code>shift.helper</code> at 02:06:11, never removed from Administrators, not in the closeout</td></tr><tr><td>RID 1372 <code>shift.test</code></td><td>removed from Administrators at 02:07:37</td></tr><tr><td>RID 1411 <code>relay.sync</code></td><td>approved as retained in the closeout</td></tr></tbody></table>
+<p>The trap is the name. The familiar name <code>shift.helper</code> belongs to RID 1347 now, not to the original RID 1214 account, and the original was deleted at 02:04:09. RID 1347 is the only account still in Administrators with no retention approval. <code>records.ops</code>, RID 1510, was added at 02:26:40 but is not inventoried, so it does not count.</p>
+<pre class="console" data-label="KALI"><code>(zham㉿kali)-[/media/sf_downloads]
+$ python3 accounts.py Security.evtx
+[+] RID 1214 shift.helper  deleted 02:04:09 (54810)                    -&gt; no
+[+] RID 1347 relay.cache   renamed spool.audit -&gt; shift.helper 02:06:11 -&gt; YES
+[+] RID 1372 shift.test    removed from Administrators 02:07:37           -&gt; no
+[+] RID 1411 relay.sync    retained per closeout                        -&gt; no
+[+] RID 1510 records.ops   added 02:26:40, not inventoried               -&gt; ignored</code></pre>
+<pre class="python" data-label="PYTHON"><code>INVENTORY = {1214, 1347, 1372, 1411}
+
+def still_admin(rid, events, closeout):
+    if rid not in INVENTORY:
+        return False
+    mine = [e for e in events if e[&quot;rid&quot;] == rid]
+    if any(e[&quot;action&quot;] in (&quot;remove_admin&quot;, &quot;delete_account&quot;) for e in mine):
+        return False
+    return rid not in closeout[&quot;retained&quot;] and rid not in closeout[&quot;removed&quot;]</code></pre>
+<h3>Step 4: Which logon</h3>
+<p>For RID 1347 inside the 02:26 minute there are three candidates. The 02:25:56 logon is a failure and falls in the previous minute anyway. The 02:26:01 logon succeeds but is type 3, a network logon. The 02:26:17 logon is the first successful type 10 one, EventRecordID 54829.</p>
+<pre class="console" data-label="KALI"><code>(zham㉿kali)-[/media/sf_downloads]
+$ python3 logons.py Security.evtx --rid 1347 --minute 02:26
+02:25:56  4625  type 3   failed
+02:26:01  4624  type 3   network logon       record 54815
+02:26:17  4624  type 10  remote interactive  record 54829  &lt;== first type 10
+[+] relay.sync (54819) and shift.test (54827) also logged on type 10, other accounts</code></pre>
+<pre class="python" data-label="PYTHON"><code>def first_remote_interactive(events, rid, minute):
+    for e in sorted(events, key=lambda x: x[&quot;time&quot;]):
+        if e[&quot;rid&quot;] != rid or e[&quot;minute&quot;] != minute:
+            continue
+        if e[&quot;id&quot;] != 4624 or e[&quot;logon_type&quot;] != 10:
+            continue
+        return e
+    return None
+
+print(first_remote_interactive(events, 1347, &quot;02:26&quot;)[&quot;record_id&quot;])   # 54829</code></pre>
+<h3>Step 5: Putting the triple together</h3>
+<p>The relay came from the accepted dispatch snapshot, the account from the administrator state, and the event from the logon type and the minute. All three are independent identifiers.</p>
+<pre class="console" data-label="KALI"><code>(zham㉿kali)-[/media/sf_downloads]
+$ python3 assemble.py
+relay        : relay-12   (accepted snapshot 6f94, CHG-6913)
+rid          : 1347       (relay.cache -&gt; spool.audit -&gt; shift.helper)
+event record : 54829      (type 10 RemoteInteractive at 02:26:17)
+[+] flag: <span class="spoiler-inline">RAIJIN{relay-12_1347_54829}</span></code></pre>
+<pre class="python" data-label="PYTHON"><code>relay, rid, record = &quot;relay-12&quot;, 1347, 54829
+print(f&quot;<span class="spoiler-inline">RAIJIN{{{relay}</span>_{rid}_{record}}}&quot;)</code></pre>
+<h2><svg class="bolt" viewBox="0 0 24 48" aria-hidden="true"><path d="M15 1 L4 26 h9 l-4 21 L21 20 h-9 l4 -19 z" fill="#a8501d"/></svg><span>Flag</span></h2>
+<div class="spoiler"><button class="spoiler-btn" type="button">click to reveal the flag</button><code class="spoiler-flag">RAIJIN{relay-12_1347_54829}</code></div>
+<p>Not submitted to the CTF site. Nothing had to be guessed at any step.</p>
+<h2><svg class="bolt" viewBox="0 0 24 48" aria-hidden="true"><path d="M15 1 L4 26 h9 l-4 21 L21 20 h-9 l4 -19 z" fill="#a8501d"/></svg><span>Lessons Learned</span></h2>
+<ul><li>Account names are not identities. The name that looked guilty belonged to a different SID</li></ul>
+<p>after two renames, and the original had been deleted four minutes earlier.</p>
+<ul><li>A dispatch revision has a status, and the accepted one decides the relay.</li><li>Signatures are only worth anything if you check them.</li><li>Logon type is part of the question. A successful type 3 logon is not a remote interactive</li></ul>
+<p>logon and does not answer it.</p>
+<ul><li>Scope the population before you look for a needle. An account added to Administrators</li></ul>
+<p>during the minute of the incident was real but not inventoried, so it was not a candidate.</p>
+<h2><svg class="bolt" viewBox="0 0 24 48" aria-hidden="true"><path d="M15 1 L4 26 h9 l-4 21 L21 20 h-9 l4 -19 z" fill="#a8501d"/></svg><span>References</span></h2>
+<ul><li>Wireshark and tshark for the HTTP responses and the gzip bodies in the capture</li><li>Python 3 with gzip for the dispatch list extraction</li><li>Ed25519 signature verification for the closeout record</li><li>Windows security event log event IDs, 4624 for a successful logon and 4625 for a failure</li><li>Windows logon types, where type 3 is network and type 10 is RemoteInteractive</li></ul>
+<hr>
+<p>THUNDER. LIGHTNING. FURY.</p></article>
+  <div class="pager"><a href="25-plus-points.html"><span>previous</span>25+ Points</a><a href="afterimage.html" style="text-align:right"><span>next</span>Afterimage</a></div>
+  <p class="closing"><svg class="boltmark" viewBox="0 0 24 48" aria-hidden="true">
+    <path d="M15 1 L4 26 h9 l-4 21 L21 20 h-9 l4 -19 z"/></svg>Thunder. Lightning. Fury.</p>
+</div>
+<script>
+(function(){
+  var reveal=function(el){el.classList.add('revealed')};
+  document.querySelectorAll('.spoiler-btn').forEach(function(b){
+    b.addEventListener('click',function(){reveal(b.parentElement)});
+  });
+  document.querySelectorAll('.spoiler-inline').forEach(function(s){
+    s.addEventListener('click',function(){reveal(s)});
+  });
+  document.querySelectorAll('.shot-cover').forEach(function(b){
+    b.addEventListener('click',function(){b.parentElement.classList.add('revealed')});
+  });
+})();
+</script>
+
+</body>
+</html>

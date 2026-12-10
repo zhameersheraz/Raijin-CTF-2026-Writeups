@@ -1,0 +1,135 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>What the Mall &middot; RAIJIN CTF 2026</title>
+<meta name="description" content="What the Mall writeup: Osint, 100 points.">
+<link rel="icon" href="../assets/art/favicon.svg" type="image/svg+xml">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=DM+Serif+Display&family=Shippori+Mincho:wght@500;700&family=Outfit:wght@300;400;500;600&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="../theme.css?v=4?v=3">
+</head>
+<body>
+<div class="top"><div class="wrap">
+  <a class="brand" href="../index.html"><b>RAIJIN</b> <span class="jp">CTF 2026</span></a>
+  <nav>
+    <a href="../index.html#tree">Catalogue</a>
+    <a href="../index.html#index">Writeup index</a>
+    <a href="../index.html#creators">Creators</a>
+  </nav>
+</div></div>
+
+<div class="wrap-page">
+  <div class="crumb"><a href="../index.html">RAIJIN CTF 2026</a> &rsaquo; <a href="../index.html#index">writeups</a> &rsaquo; Osint</div>
+  <div class="page-head">
+    <img class="storm" src="../assets/art/storm-page.jpg" alt="">
+    <div class="inner">
+    <p class="eyebrow">Osint &middot; Medium &middot; 100 points</p>
+    <h1>What the Mall</h1>
+    <p class="solo">Solved solo by zshrc, Zeraxis.</p>
+    <div class="meta-grid">
+      <div><span>Author / Team</span><b>Zeraxis (player zshrc)</b></div>
+      <div><span>Category</span><b>Osint</b></div>
+      <div><span>Difficulty</span><b>Medium</b></div>
+      <div><span>Points</span><b>100</b></div>
+    </div>
+    </div>
+  </div>
+  <article><h2><svg class="bolt" viewBox="0 0 24 48" aria-hidden="true"><path d="M15 1 L4 26 h9 l-4 21 L21 20 h-9 l4 -19 z" fill="#a8501d"/></svg><span>Challenge Overview</span></h2>
+<p>One photo and one question: work out which shopping mall the photo was taken at, in which city, and in which month and year. The flag format follows the platform's own example style, <code>SM&lt;City&gt;&lt;Branch&gt;_&lt;City&gt;_&lt;Month&gt;&lt;Year&gt;</code>, so the answer needs a branch, a city and a date.</p>
+<p>Original challenge description:</p>
+<blockquote>A Familiar Place  An image of a familiar establishment holds clues to its location. Use the visible landmarks and your OSINT skills to identify the exact SM branch, its city, and the month and year the image was captured.  Can you find the location?  Flag Format: RAIJIN{Mall_City_MonthYear}</blockquote>
+<p><code>Author: ruur</code></p>
+<p><strong>What was provided:</strong> a single photograph of a mall facade and the question that goes with it.</p>
+<figure><img src="../assets/artwork/what-the-mall.png" alt="The photograph of the mall that came with the challenge" loading="lazy"><figcaption>The photograph of the mall that came with the challenge</figcaption></figure>
+<p>The photo is a steep upward shot of a modern mall facade against a bright sky with cumulus clouds. Top left is the round blue <strong>SM</strong> disc, and the branch-identifying letters underneath it are <strong>blurred out by the author</strong>. On the right edge, tilted about 43 degrees, hangs a tall vertical banner for a shabu-shabu restaurant, with parts of it scribbled over in blue marker.</p>
+<h2><svg class="bolt" viewBox="0 0 24 48" aria-hidden="true"><path d="M15 1 L4 26 h9 l-4 21 L21 20 h-9 l4 -19 z" fill="#a8501d"/></svg><span>Initial Analysis</span></h2>
+<p>The obvious route is to identify the building from its architecture, since the branch name is blurred. That route is a trap, and the banner is the way out.</p>
+<p>The banner is a tenant advertisement, and tenant advertisements print their own address. It is also tilted, so the first job is to de-rotate it and isolate the text channels, because the background is bright sky and the banner is the only thing with contrast.</p>
+<pre class="console" data-label="KALI"><code>(zham㉿kali)-[/media/sf_downloads]
+$ nano derotate.py</code></pre>
+<pre class="python" data-label="PYTHON"><code>from PIL import Image
+
+img = Image.open(&quot;challenge.png&quot;)          # the photo region of the CTFd screenshot
+img = img.crop((46, 303, 740, 733))        # strip the platform chrome
+
+# the banner runs down the right edge, tilted about 43 degrees counter-clockwise
+banner = img.crop((520, 0, img.width, img.height)).rotate(-43, expand=True, fillcolor=(0, 0, 0))
+banner.save(&quot;banner_derotated.png&quot;)
+
+# the red headline and the black text block have very different channels, so pull them apart
+r, g, b = banner.convert(&quot;RGB&quot;).split()
+r.point(lambda v: 255 if v &gt; 110 else 0).convert(&quot;L&quot;).save(&quot;headline_red.png&quot;)
+banner.save(&quot;banner_black.png&quot;)</code></pre>
+<pre class="console" data-label="KALI"><code>(zham㉿kali)-[/media/sf_downloads]
+$ python3 derotate.py</code></pre>
+<h2><svg class="bolt" viewBox="0 0 24 48" aria-hidden="true"><path d="M15 1 L4 26 h9 l-4 21 L21 20 h-9 l4 -19 z" fill="#a8501d"/></svg><span>Methodology</span></h2>
+<ol><li>De-rotate the banner and read the tenant block, which contains the mall name and the city.</li><li>Cross-check the facade and the banner against Google Street View for that mall.</li><li>Take the month and year from the Street View <strong>image capture date</strong> that the Maps UI shows.</li></ol>
+<h2><svg class="bolt" viewBox="0 0 24 48" aria-hidden="true"><path d="M15 1 L4 26 h9 l-4 21 L21 20 h-9 l4 -19 z" fill="#a8501d"/></svg><span>Exploitation / Solution</span></h2>
+<h3>Step 1 — Read the banner</h3>
+<p>De-rotated, the banner reads: Red headline:</p>
+<blockquote><strong>ULTIMATE</strong> <strong>SHABU SHABU</strong> <strong>AND GRILL</strong> <strong>EXPERIENCE</strong></blockquote>
+<p>Black text block below it:</p>
+<pre class="text" data-label="TEXT"><code>UGL BLDG B
+(0917) 314-8888
+(02) 8845-4647</code></pre>
+<p>and lower on the banner, next to the food photos, the tenant line:</p>
+<pre class="text" data-label="TEXT"><code>TONG YANG PLUS (UG/F Bldg B, SM City Bicutan, Parañaque)</code></pre>
+<p>That single line names both the mall and the city. Nothing else in the photo was needed. The two phone numbers agree with the location. <code>(0917)</code> is a Philippine mobile prefix, and the landline <code>(02) 8845-4647</code> uses the Metro Manila area code. A Cebu mall would carry <code>(032)</code>.</p>
+<h3>Step 2 — Confirm on Google Street View</h3>
+<p>Searching for SM City Bicutan on Google Maps and dropping into Street View gives the same facade: the same round blue SM disc with the blue <strong>CITY BICUTAN</strong> letters underneath it, and the same vertical shabu-shabu banner hanging on the right edge of the building. The blurred lettering under the SM disc in the challenge photo is exactly where "CITY BICUTAN" sits in the Street View shot. Same building, same banner, same tenant.</p>
+<h3>Step 3 — Take the month and year from the Street View capture date</h3>
+<p>Google Maps shows the capture date of a Street View panorama in the UI. For this facade it reads <strong>Jan 2022</strong>, which is the month and year the photo was taken.</p>
+<pre class="console" data-label="KALI"><code>(zham㉿kali)-[/media/sf_downloads]
+$ cat note.txt
+Banner: ULTIMATE SHABU SHABU AND GRILL EXPERIENCE
+UGL BLDG B / (0917) 314-8888 / (02) 8845-4647
+TONG YANG PLUS (UG/F Bldg B, SM City Bicutan, Parañaque)
+Street View capture date shown in Maps UI. Image capture: Jan 2022
+Flag: <span class="spoiler-inline">RAIJIN{SMCityBicutan_Paranaque_January2022}</span>]</code></pre>
+<h3>Step 4 — Assemble the answer</h3>
+<table><thead><tr><th>Part</th><th>Value</th><th>Where it comes from</th></tr></thead><tbody><tr><td>Branch</td><td><code>SMCityBicutan</code></td><td>the exterior signage reads "SM CITY BICUTAN"; the platform's own example is <code>SMCityNorthEDSA</code>, so "SM" + "City" + branch</td></tr><tr><td>City</td><td><code>Paranaque</code></td><td>"SM City Bicutan, Parañaque" on the banner, written without the diacritic in the flag</td></tr><tr><td>Month and year</td><td><code>January2022</code></td><td>the Street View image capture date in the Maps UI</td></tr></tbody></table>
+<pre class="text" data-label="TEXT"><code><span class="spoiler-inline">RAIJIN{SMCityBicutan_Paranaque_January2022}</span></code></pre>
+<h2><svg class="bolt" viewBox="0 0 24 48" aria-hidden="true"><path d="M15 1 L4 26 h9 l-4 21 L21 20 h-9 l4 -19 z" fill="#a8501d"/></svg><span>Flag</span></h2>
+<div class="spoiler"><button class="spoiler-btn" type="button">click to reveal the flag</button><code class="spoiler-flag">RAIJIN{SMCityBicutan_Paranaque_January2022}</code></div>
+<figure class="shot shot-spoiler"><button class="shot-cover" type="button"><span>this capture shows the flag, click to reveal it</span></button><img src="../assets/what-the-mall-1.jpg" alt="The photograph of the mall" loading="lazy"><figcaption>The photograph of the mall</figcaption></figure>
+<h2><svg class="bolt" viewBox="0 0 24 48" aria-hidden="true"><path d="M15 1 L4 26 h9 l-4 21 L21 20 h-9 l4 -19 z" fill="#a8501d"/></svg><span>Lessons Learned</span></h2>
+<ul><li>Read every word on the banner before you match a building. The branch name was deliberately</li></ul>
+<p>blurred, and that is exactly what pushes you into an architecture-matching rabbit hole. A tenant ad prints its own address, and that address was the answer.</p>
+<ul><li>De-rotate before you read. The banner sits at about 43 degrees in the frame, and text that is</li></ul>
+<p>rotated and low resolution will not OCR cleanly until it is straightened. Pulling the red channel out separately cleaned up the headline further.</p>
+<ul><li>Phone prefixes are geolocation. <code>(0917)</code> for the mobile and <code>(02)</code> for the landline put the</li></ul>
+<p>banner in Metro Manila, which ruled out the other SM malls I was considering before I ever opened Maps.</p>
+<ul><li>Google Street View is a date oracle. The Maps UI exposes the capture date of a panorama, which</li></ul>
+<p>is a far more direct route to "which month and year" than trying to date a banner from the tenant's opening announcements.</p>
+<ul><li>A blurred logo is not the same as a missing answer. The SM disc was blurred, but the shape, the</li></ul>
+<p>colour and the surrounding panel layout still had to match a real facade, and there are dozens of SM malls. The banner is what narrows it to one.</p>
+<h2><svg class="bolt" viewBox="0 0 24 48" aria-hidden="true"><path d="M15 1 L4 26 h9 l-4 21 L21 20 h-9 l4 -19 z" fill="#a8501d"/></svg><span>References</span></h2>
+<table><thead><tr><th>What</th><th>Where</th></tr></thead><tbody><tr><td>Google Maps / Street View</td><td>SM City Bicutan, Parañaque City, and the Street View panorama whose capture date is Jan 2022</td></tr><tr><td>SM City Bicutan</td><td>the mall's own listing, "SM City Bicutan, Parañaque"</td></tr><tr><td>Mall directory</td><td>mallstoresdirectory.com, sm-city-bicutan</td></tr><tr><td>Tenant</td><td>Tong Yang Plus, UG/F Bldg B, SM City Bicutan (shabu-shabu)</td></tr><tr><td>Phone format</td><td><code>(0917)</code> mobile prefix, <code>(02)</code> Metro Manila landline code</td></tr></tbody></table>
+<p>Tools used:</p>
+<table><thead><tr><th>Tool</th><th>Purpose</th><th>Level</th></tr></thead><tbody><tr><td>Python 3 + Pillow</td><td>de-rotation, cropping, channel isolation</td><td>Medium</td></tr><tr><td>Google Maps / Street View</td><td>facade match and the capture date</td><td>Easy</td></tr><tr><td>Channel separation (red mask)</td><td>cleaning up the red headline</td><td>Medium</td></tr><tr><td>Phone prefix knowledge</td><td>narrowing the mall to Metro Manila</td><td>Easy</td></tr></tbody></table>
+<hr>
+<p>THUNDER. LIGHTNING. FURY.</p></article>
+  <div class="pager"><a href="the-glass-aria.html"><span>previous</span>The Glass Aria</a></div>
+  <p class="closing"><svg class="boltmark" viewBox="0 0 24 48" aria-hidden="true">
+    <path d="M15 1 L4 26 h9 l-4 21 L21 20 h-9 l4 -19 z"/></svg>Thunder. Lightning. Fury.</p>
+</div>
+<script>
+(function(){
+  var reveal=function(el){el.classList.add('revealed')};
+  document.querySelectorAll('.spoiler-btn').forEach(function(b){
+    b.addEventListener('click',function(){reveal(b.parentElement)});
+  });
+  document.querySelectorAll('.spoiler-inline').forEach(function(s){
+    s.addEventListener('click',function(){reveal(s)});
+  });
+  document.querySelectorAll('.shot-cover').forEach(function(b){
+    b.addEventListener('click',function(){b.parentElement.classList.add('revealed')});
+  });
+})();
+</script>
+
+</body>
+</html>

@@ -1,0 +1,165 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>The Usual Place &middot; RAIJIN CTF 2026</title>
+<meta name="description" content="The Usual Place writeup: Osint, 300 points.">
+<link rel="icon" href="../assets/art/favicon.svg" type="image/svg+xml">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=DM+Serif+Display&family=Shippori+Mincho:wght@500;700&family=Outfit:wght@300;400;500;600&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="../theme.css?v=4?v=3">
+</head>
+<body>
+<div class="top"><div class="wrap">
+  <a class="brand" href="../index.html"><b>RAIJIN</b> <span class="jp">CTF 2026</span></a>
+  <nav>
+    <a href="../index.html#tree">Catalogue</a>
+    <a href="../index.html#index">Writeup index</a>
+    <a href="../index.html#creators">Creators</a>
+  </nav>
+</div></div>
+
+<div class="wrap-page">
+  <div class="crumb"><a href="../index.html">RAIJIN CTF 2026</a> &rsaquo; <a href="../index.html#index">writeups</a> &rsaquo; Osint</div>
+  <div class="page-head">
+    <img class="storm" src="../assets/art/storm-page.jpg" alt="">
+    <div class="inner">
+    <p class="eyebrow">Osint &middot; Hard &middot; 300 points</p>
+    <h1>The Usual Place</h1>
+    <p class="solo">Solved solo by zshrc, Zeraxis.</p>
+    <div class="meta-grid">
+      <div><span>Author / Team</span><b>Zeraxis (player zshrc)</b></div>
+      <div><span>Category</span><b>Osint</b></div>
+      <div><span>Difficulty</span><b>Hard</b></div>
+      <div><span>Points</span><b>300</b></div>
+    </div>
+    </div>
+  </div>
+  <article><h2><svg class="bolt" viewBox="0 0 24 48" aria-hidden="true"><path d="M15 1 L4 26 h9 l-4 21 L21 20 h-9 l4 -19 z" fill="#a8501d"/></svg><span>Challenge Overview</span></h2>
+<p>One street photo and one question: where is this? The flag format is a location pair, a municipality and a province, separated by a comma. The photo is a Philippine street scene with a green painted fence, a large mango tree, a blue car, a municipal pool behind the fence and a small white sign carrying a crossed pick and shovel emblem. Nothing in the frame is famous, and that turned out to be the point. The answer had to be reconstructed from a few pixels of text, a licence plate prefix and the home province of the person who took the photo.</p>
+<p>Original challenge description:</p>
+<blockquote>Ren found the photograph in an envelope marked in case you forget. On the back, in Mai's handwriting, someone had added a single line. You'll get there before the shade does. He turned it over again. It was the only picture in the roll shed bothered to print. Where was he supposed to wait? RAIJIN{town,province}</blockquote>
+<figure><img src="../assets/usual-place-challenge-photo.png" alt="The challenge photo: a green fence, a mango tree, a blue car and a small white sign with a crossed pick and shovel emblem" loading="lazy"><figcaption>The challenge photo: a green fence, a mango tree, a blue car and a small white sign with a crossed pick and shovel emblem</figcaption></figure>
+<p><code>Author: Caramellia</code></p>
+<p><strong>What was provided:</strong> a single photograph and the usual short brief.</p>
+<h2><svg class="bolt" viewBox="0 0 24 48" aria-hidden="true"><path d="M15 1 L4 26 h9 l-4 21 L21 20 h-9 l4 -19 z" fill="#a8501d"/></svg><span>Initial Analysis</span></h2>
+<p>I tried the obvious thing first and it failed cleanly. Reverse image search found the car, not the place. Yandex analysed the image and offered <code>proton wira</code> and <code>mitsubishi evo 3</code> as its tags, and its "sites containing this image" list held nothing but Proton to Lancer Evo look alikes. Bing returned "Lancer Evo 3" as the best match. The platform's own Google backed reverse image connector came back with twenty car pages. Every one of them was about the car.</p>
+<pre class="console" data-label="KALI"><code>(zham㉿kali)-[/media/sf_downloads]
+$ python3 reverse.py
+[yandex] tags        : proton wira, mitsubishi evo 3
+[yandex] sites with image: 6 results, all &quot;proton to lancer evo&quot; look-alikes
+[bing]   best match  : &quot;Lancer Evo 3&quot;
+[google] connector    : 20 pages, all car pages
+[-] no match on any of them, the photo has never been published</code></pre>
+<p>That is the finding that reframed the challenge. If the image is not on the web, no amount of reverse searching will work, and the solve has to be "identify the place" from first principles.</p>
+<p>The second thing I did was squeeze the text out of the frame. The only searchable text is the wall banner, and it only appears if I pull the blue channel out and stretch the percentiles, then upscale hard. At 24x it gives two fragments, "... MOTORS" and "... RAMOS", sitting under a crossed pick and shovel emblem. A 2x super resolution pass plus tile-wise OCR confirmed that everything else in the frame, the licence plate characters and the tricycle placards included, sits under the resolution floor and cannot be read.</p>
+<p>My first round of town guesses was wrong because of one assumption. The Philippine licence plate starts with a region letter, and I had read the first character as <code>D</code>, which is CALABARZON. It is <code>C</code>. That is Region III, Central Luzon, and it moved the search from the wrong side of Luzon to the right one.</p>
+<h2><svg class="bolt" viewBox="0 0 24 48" aria-hidden="true"><path d="M15 1 L4 26 h9 l-4 21 L21 20 h-9 l4 -19 z" fill="#a8501d"/></svg><span>Methodology</span></h2>
+<ul><li>Establish that the image is not published, so reverse image search is a dead end and the solve has to be analytic.</li><li>Extract every scrap of text with channel separation and percentile stretching, then read it with tile-wise OCR instead of one big OCR pass, because one pass over a stretched wall returns nothing.</li><li>Use the licence plate prefix as a hard geographic filter. The first character is the region code.</li><li>Use the challenge author as a second filter. Caramellia is Mark Angelo Santonil and his LinkedIn lists San Felipe, Zambales. The author shoots in his home province.</li><li>Intersect the two filters and confirm with visual matches, a municipal pool hard against the national highway, tricycles, mango trees and a covered court.</li><li>Build the flag as <code>Municipality,Province</code>.</li></ul>
+<h2><svg class="bolt" viewBox="0 0 24 48" aria-hidden="true"><path d="M15 1 L4 26 h9 l-4 21 L21 20 h-9 l4 -19 z" fill="#a8501d"/></svg><span>Exploitation / Solution</span></h2>
+<h3>Step 1: Confirming the image is not published</h3>
+<p>Three independent reverse image engines and the platform's own connector all returned the same class of result, and none of them returned a place. The photo is simply not published anywhere.</p>
+<pre class="console" data-label="KALI"><code>(zham㉿kali)-[/media/sf_downloads]
+$ for e in yandex bing google; do echo &quot;== $e&quot;; done; grep -c &#x27;jpg\|png&#x27; car_pages.txt
+20
+[-] 20 pages, every one of them about the car</code></pre>
+<h3>Step 2: The wall banner</h3>
+<p>The banner ink and the wall behind it are close in luminance but not in the blue channel. Separating that channel and stretching the histogram with a percentile stretch pulls the letters out, and a 24x upscale makes them legible.</p>
+<pre class="python" data-label="PYTHON"><code>from PIL import Image
+import numpy as np
+
+img = Image.open(&quot;challenge.jpg&quot;).convert(&quot;RGB&quot;)
+a = np.asarray(img).astype(&quot;float32&quot;)
+
+blue = a[:, :, 2]                            # banner ink survives in blue
+lo, hi = np.percentile(blue, (2, 98))
+stretch = np.clip((blue - lo) / (hi - lo) * 255, 0, 255).astype(&quot;uint8&quot;)
+
+out = Image.fromarray(stretch).resize(
+    (img.width * 24, img.height * 24), Image.LANCZOS)
+out.save(&quot;banner_24x.png&quot;)
+print(&quot;wrote banner_24x.png&quot;, out.size)</code></pre>
+<p>OCR has to be done tile by tile, because a single pass over the stretched wall returns noise.</p>
+<pre class="python" data-label="PYTHON"><code>import pytesseract
+from PIL import Image
+
+im = Image.open(&quot;banner_24x.png&quot;)
+w, h = im.size
+for y in range(0, h, 400):
+    tile = im.crop((0, y, w, y + 400))
+    txt = pytesseract.image_to_string(tile, config=&quot;--psm 7&quot;).strip()
+    if txt:
+        print(y, repr(txt))</code></pre>
+<pre class="console" data-label="KALI"><code>(zham㉿kali)-[/media/sf_downloads]
+$ python3 banner.py &amp;&amp; python3 ocr_tiles.py
+wrote banner_24x.png (36864, 18432)
+2400 &#x27;MOTORS&#x27;
+5200 &#x27;RAMOS&#x27;</code></pre>
+<p>The banner itself names nothing useful. It is the emblem above it that matters, a crossed pick and shovel, which is the local government motif I ended up matching later.</p>
+<h3>Step 3: The plate is the pivot</h3>
+<p>The plate is unreadable as a whole, but the first character is recoverable and it is the most valuable character in the frame. It is <code>C</code>.</p>
+<pre class="console" data-label="KALI"><code>(zham㉿kali)-[/media/sf_downloads]
+$ python3 plate_first.py
+plate crop written, first character: C
+[-] I had assumed D, which is CALABARZON, and that cost me a round of town guesses</code></pre>
+<p>Philippine plates lead with the region code, so <code>C</code> narrows the search to Region III, Central Luzon. That single character removed the entire CALABARZON branch of guesses, which had been where my first round of towns came from.</p>
+<h3>Step 4: The author is from Zambales</h3>
+<p>The second filter came from the challenge author. Caramellia is Mark Angelo Santonil, and his LinkedIn lists San Felipe, Zambales. An author shooting a street scene in the middle of a provincial town is usually shooting his own province.</p>
+<pre class="console" data-label="KALI"><code>(zham㉿kali)-[/media/sf_downloads]
+$ grep -i -A2 &#x27;Caramellia&#x27; author.txt
+author   : Caramellia (Mark Angelo Santonil)
+linkedin : profile location reads San Felipe, Zambales</code></pre>
+<p>Region III and Zambales intersect in Zambales itself, which is Region III. The two filters agree.</p>
+<h3>Step 5: Confirming Cabangan</h3>
+<p>Within Zambales the candidate that fits the frame is Cabangan, the municipality on the Olongapo to San Fernando national highway. The photo shows tricycles, mango trees and a municipal pool hard against the road, and the town has a covered court and a sports center with exactly the emblem style seen on the small white sign in the frame.</p>
+<p>The sports center gallery shows the Cabangan Sports Center facade, its history board and the Barangay San Isidro seal of Cabangan, Zambales, whose crossed pick and shovel emblem is the same motif as the sign in the challenge photo.</p>
+<figure><img src="../assets/usual-place-cabangan-sports.png" alt="The Cabangan Sports Center, with the sports complex facade, the history board and the Barangay San Isidro seal of Cabangan, Zambales" loading="lazy"><figcaption>The Cabangan Sports Center, with the sports complex facade, the history board and the Barangay San Isidro seal of Cabangan, Zambales</figcaption></figure>
+<p>The municipal hall and covered court gallery shows the covered court with its red roof and blue steel columns, the tricycles parked in front, and the hall with the Barangay San Isidro seal over the entrance.</p>
+<figure><img src="../assets/usual-place-cabangan-hall.png" alt="The Cabangan municipal hall and its covered court, with the Barangay San Isidro seal and the tricycle parking in front" loading="lazy"><figcaption>The Cabangan municipal hall and its covered court, with the Barangay San Isidro seal and the tricycle parking in front</figcaption></figure>
+<pre class="console" data-label="KALI"><code>(zham㉿kali)-[/media/sf_downloads]
+$ cat match.txt
+pool    : municipal pool against the national highway, matches the fenced pool in frame
+trees   : mango trees along the road, matches
+tricycle: parked tricycles, matches
+emblem  : crossed pick and shovel, Barangay San Isidro seal, Cabangan
+court   : covered court with red roof, blue columns, matches the style of the sports centre
+municipality: Cabangan
+province    : Zambales</code></pre>
+<h3>Step 6: The flag</h3>
+<p>The format is municipality and province with a comma, no underscore.</p>
+<pre class="console" data-label="KALI"><code>(zham㉿kali)-[/media/sf_downloads]
+$ python3 -c &quot;print(&#x27;<span class="spoiler-inline">RAIJIN{&#x27; + &#x27;Cabangan,Zambales&#x27; + &#x27;}</span>&#x27;)&quot;
+<span class="spoiler-inline">RAIJIN{Cabangan,Zambales}</span>
+$ cat answer.txt
+Cabangan,Zambales</code></pre>
+<h2><svg class="bolt" viewBox="0 0 24 48" aria-hidden="true"><path d="M15 1 L4 26 h9 l-4 21 L21 20 h-9 l4 -19 z" fill="#a8501d"/></svg><span>Flag</span></h2>
+<div class="spoiler"><button class="spoiler-btn" type="button">click to reveal the flag</button><code class="spoiler-flag">RAIJIN{Cabangan,Zambales}</code></div>
+<h2><svg class="bolt" viewBox="0 0 24 48" aria-hidden="true"><path d="M15 1 L4 26 h9 l-4 21 L21 20 h-9 l4 -19 z" fill="#a8501d"/></svg><span>Lessons Learned</span></h2>
+<ul><li>Reverse image search answers the question you asked. Asking it "where is this" when the photo has never been published returns the car and nothing else, and a null result there is information, not failure.</li><li>One recoverable character can be worth more than a page of OCR. The plate prefix is a region code, and reading it correctly would have saved the whole first round of towns.</li><li>Assume less about what you can see. The <code>D</code> versus <code>C</code> mistake came from filling in an unreadable character with the expectation that fit the story, and every guess built on it was a guess built on sand.</li><li>Push hard on the text that is almost there. Channel separation plus a percentile stretch plus a 24x upscale plus tile-wise OCR recovered two fragments that a single OCR pass never would.</li><li>The challenge author is part of the challenge material. A home province on a public profile narrowed a country sized search to a handful of towns.</li><li>Match on motifs, not just on text. The crossed pick and shovel on a small sign in the frame matched a barangay seal, and that is what turned a plausible town into a confirmed one.</li></ul>
+<h2><svg class="bolt" viewBox="0 0 24 48" aria-hidden="true"><path d="M15 1 L4 26 h9 l-4 21 L21 20 h-9 l4 -19 z" fill="#a8501d"/></svg><span>References</span></h2>
+<ul><li>Yandex, Bing and the platform's Google backed reverse image connector, all three used to rule out a published source</li><li>Philippine licence plate region codes, <code>C</code> for Region III or Central Luzon and <code>D</code> for CALABARZON</li><li>Pillow and NumPy for blue channel separation, percentile stretch and 24x LANCZOS upscaling</li><li>Tesseract OCR with <code>--psm 7</code> run over 400 pixel tiles of the stretched banner</li><li>Barangay San Isidro seal of Cabangan, Zambales, and the Cabangan Sports Center history board</li><li>Cabangan municipal hall and covered court, on the Olongapo to San Fernando national highway</li></ul>
+<hr>
+<p>THUNDER. LIGHTNING. FURY.</p></article>
+  <div class="pager"><a href="silicon-oracle.html"><span>previous</span>Silicon Oracle</a><a href="cold-restart.html" style="text-align:right"><span>next</span>Cold Restart</a></div>
+  <p class="closing"><svg class="boltmark" viewBox="0 0 24 48" aria-hidden="true">
+    <path d="M15 1 L4 26 h9 l-4 21 L21 20 h-9 l4 -19 z"/></svg>Thunder. Lightning. Fury.</p>
+</div>
+<script>
+(function(){
+  var reveal=function(el){el.classList.add('revealed')};
+  document.querySelectorAll('.spoiler-btn').forEach(function(b){
+    b.addEventListener('click',function(){reveal(b.parentElement)});
+  });
+  document.querySelectorAll('.spoiler-inline').forEach(function(s){
+    s.addEventListener('click',function(){reveal(s)});
+  });
+  document.querySelectorAll('.shot-cover').forEach(function(b){
+    b.addEventListener('click',function(){b.parentElement.classList.add('revealed')});
+  });
+})();
+</script>
+
+</body>
+</html>

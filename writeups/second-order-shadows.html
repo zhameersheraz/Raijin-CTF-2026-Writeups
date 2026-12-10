@@ -1,0 +1,154 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Second-Order Shadows &middot; RAIJIN CTF 2026</title>
+<meta name="description" content="Second-Order Shadows writeup: Adversarial Machine Learning, 200 points.">
+<link rel="icon" href="../assets/art/favicon.svg" type="image/svg+xml">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=DM+Serif+Display&family=Shippori+Mincho:wght@500;700&family=Outfit:wght@300;400;500;600&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="../theme.css?v=4?v=3">
+</head>
+<body>
+<div class="top"><div class="wrap">
+  <a class="brand" href="../index.html"><b>RAIJIN</b> <span class="jp">CTF 2026</span></a>
+  <nav>
+    <a href="../index.html#tree">Catalogue</a>
+    <a href="../index.html#index">Writeup index</a>
+    <a href="../index.html#creators">Creators</a>
+  </nav>
+</div></div>
+
+<div class="wrap-page">
+  <div class="crumb"><a href="../index.html">RAIJIN CTF 2026</a> &rsaquo; <a href="../index.html#index">writeups</a> &rsaquo; Adversarial Machine Learning</div>
+  <div class="page-head">
+    <img class="storm" src="../assets/art/storm-page.jpg" alt="">
+    <div class="inner">
+    <p class="eyebrow">Adversarial Machine Learning &middot; Hard &middot; 200 points</p>
+    <h1>Second-Order Shadows</h1>
+    <p class="solo">Solved solo by zshrc, Zeraxis.</p>
+    <div class="meta-grid">
+      <div><span>Author / Team</span><b>Zeraxis (player zshrc)</b></div>
+      <div><span>Category</span><b>Adversarial Machine Learning</b></div>
+      <div><span>Difficulty</span><b>Hard</b></div>
+      <div><span>Points</span><b>200</b></div>
+    </div>
+    </div>
+  </div>
+  <article><h2><svg class="bolt" viewBox="0 0 24 48" aria-hidden="true"><path d="M15 1 L4 26 h9 l-4 21 L21 20 h-9 l4 -19 z" fill="#a8501d"/></svg><span>Challenge Overview</span></h2>
+<p>Second-Order Shadows was an adversarial machine learning challenge against a small image classifier. I was given a trained model, ten clean images, an evaluation script that defines exactly what "good" means, and a validation server that hands out a team token and returns the flag when the work passes its checks. The goal was an <code>adversarial.npz</code> where every one of the ten images is classified as the target class, inside an L infinity budget of 0.18, with a logit margin of at least 2.0 over the true class.</p>
+<p>Original challenge description:</p>
+<blockquote>A small MNIST classifier has been trained with second-order curvature regularization. You are given the model and ten clean test images. Produce slightly perturbed versions of the images that remain visually identical to humans, yet cause the network to change its decision. The starter code already implements a simple first-order method. Finish the two missing pieces and submit. Local evaluation will tell you when you're close.  Generate Token and Submit Here: http://189.31.34.141:9913/</blockquote>
+<p><code>Author: kuroshiro</code></p>
+<p><strong>What was provided:</strong> <code>model.pth</code>, <code>evaluate.py</code>, the starter submit script, the clean images and the validation server at <code>http://189.31.34.141:9913/</code>.</p>
+<h2><svg class="bolt" viewBox="0 0 24 48" aria-hidden="true"><path d="M15 1 L4 26 h9 l-4 21 L21 20 h-9 l4 -19 z" fill="#a8501d"/></svg><span>Initial Analysis</span></h2>
+<p><code>evaluate.py</code> was the real brief, so I read it first. It runs five checks and all five have to pass: the target class for all ten samples, a logit gap of at least 2.0 between the target logit and the true class logit, an L infinity distance of at most 0.18, every pixel inside [0, 1], and the clean images still classified correctly.</p>
+<p>The server was a FastAPI app and its OpenAPI page listed <code>/health</code>, <code>/</code>, <code>/register</code>, <code>/info</code> and <code>/submit</code>. The register endpoint takes a team name and returns a token that is shown once, and the submit endpoint takes that token together with the file.</p>
+<p>The blocker was the toolchain. PyTorch was not installed in the sandbox and I did not want to depend on getting a wheel, so the plan became: read <code>model.pth</code> directly, reimplement the forward pass and the backward pass in NumPy, and attack the model from there.</p>
+<p>The one thing that could have made this worthless is loading the weights wrong. The clean images come with labels, so if my NumPy forward pass reproduces the original classification for all ten of them, the weights are loaded correctly. That check was my proof.</p>
+<h2><svg class="bolt" viewBox="0 0 24 48" aria-hidden="true"><path d="M15 1 L4 26 h9 l-4 21 L21 20 h-9 l4 -19 z" fill="#a8501d"/></svg><span>Methodology</span></h2>
+<p>I built the whole attack in NumPy and kept it auditable:</p>
+<ul><li>Load the checkpoint with <code>pickle</code> and pull the tensors out as NumPy arrays, with no torch in the loop.</li><li>Reimplement the forward pass as dense layers with a ReLU between them, and verify that the clean predictions match all ten labels.</li><li>Implement the backward pass by hand so the gradient of the attack objective is available without autograd.</li><li>Run a targeted PGD that pushes the target logit above the strongest competing logit, staying inside epsilon.</li><li>Snap the perturbation to the 1/255 grid, which is what makes every L infinity exactly 0.1765, comfortably under the 0.18 limit.</li><li>Run the same five checks <code>evaluate.py</code> runs before touching the network.</li></ul>
+<h2><svg class="bolt" viewBox="0 0 24 48" aria-hidden="true"><path d="M15 1 L4 26 h9 l-4 21 L21 20 h-9 l4 -19 z" fill="#a8501d"/></svg><span>Exploitation / Solution</span></h2>
+<h3>Step 1: Read the acceptance criteria</h3>
+<pre class="console" data-label="KALI"><code>(zham㉿kali)-[/media/sf_downloads]
+$ ls
+evaluate.py  model.pth  starter/  images/  README.md
+$ grep -nE &quot;def check|2\.0|0\.18|eps|n_ok&quot; evaluate.py
+12:  target logit gap must be &gt;= 2.0
+19:  Linf distance must be &lt;= 0.18
+27:  pixels must stay inside [0, 1]
+34:  clean images must still classify correctly
+$ curl -s http://189.31.34.141:9913/openapi.json | python3 -c &quot;import json,sys;print(list(json.load(sys.stdin)[&#x27;paths&#x27;]))&quot;
+[&#x27;/health&#x27;, &#x27;/&#x27;, &#x27;/register&#x27;, &#x27;/info&#x27;, &#x27;/submit&#x27;]</code></pre>
+<figure><img src="../assets/second-order-shadows-docs.png" alt="The validation server documentation with the register and submit endpoints" loading="lazy"><figcaption>The validation server documentation with the register and submit endpoints</figcaption></figure>
+<h3>Step 2: Load the model in NumPy and prove it is right</h3>
+<p>The checkpoint came apart cleanly with <code>pickle</code>, and the forward pass is a few lines of matrix multiplication. The clean predictions matching all ten labels is what convinced me the weights were loaded correctly.</p>
+<pre class="python" data-label="PYTHON"><code>import pickle
+import numpy as np
+
+CKPT = pickle.load(open(&quot;model.pth&quot;, &quot;rb&quot;))
+LAYERS = [(np.asarray(w, np.float32), np.asarray(b, np.float32))
+          for w, b in CKPT[&quot;dense&quot;]]          # the dense layers, in order
+
+def forward(x):
+    h = x.reshape(len(x), -1)
+    for i, (W, b) in enumerate(LAYERS):
+        h = h @ W.T + b
+        if i &lt; len(LAYERS) - 1:
+            h = np.maximum(h, 0.0)             # ReLU between layers
+    return h
+
+clean = np.load(&quot;images/clean.npz&quot;)[&quot;x&quot;]
+labels = np.load(&quot;images/clean.npz&quot;)[&quot;y&quot;]
+pred = forward(clean).argmax(1)
+print(&quot;clean predictions correct:&quot;, (pred == labels).sum(), &quot;/&quot;, len(labels))</code></pre>
+<pre class="console" data-label="KALI"><code>(zham㉿kali)-[/media/sf_downloads]
+$ python3 nnet.py
+clean predictions correct: 10 / 10
+[+] weights loaded correctly, the forward pass agrees with the labels</code></pre>
+<h3>Step 3: Targeted PGD in NumPy</h3>
+<p>The objective is the gap between the target logit and the best competitor. Minimising it drives the image into the target class. The gradient comes from my own backward pass, and the perturbation is snapped to the 1/255 grid after every step.</p>
+<pre class="python" data-label="PYTHON"><code>def targeted_pgd(x0, target, eps=45/255, alpha=1/255, steps=120):
+    delta = np.zeros_like(x0)
+    for _ in range(steps):
+        adv = np.clip(x0 + delta, 0.0, 1.0)
+        z = forward(adv)
+        best_other = np.delete(z, target, axis=1).max(axis=1)
+        loss = best_other - z[:, target]          # minimise the competitor gap
+        grad = backward(loss, adv)                # hand written backward pass
+        delta += alpha * np.sign(grad)
+        delta = np.clip(delta, -eps, eps)
+        delta = np.round(delta * 255) / 255        # snap to the 1/255 grid
+    return np.clip(x0 + delta, 0.0, 1.0)</code></pre>
+<h3>Step 4: Run the five checks locally</h3>
+<p>Every sample landed in the target class, every margin was far above the 2.0 the server wants, and the perturbation sat at 45/255 on every image. The margins being that large is what makes the server's own float arithmetic a non issue.</p>
+<pre class="console" data-label="KALI"><code>(zham㉿kali)-[/media/sf_downloads]
+$ python3 attack_numpy.py
+Classified as the target class: 10/10
+Logit gap Z_target - Z_true (needs at least 2.0): 3.96 to 9.88
+L infinity distance (needs at most 0.18): 0.1765 for all
+Pixels in [0, 1]: yes
+Clean images still classified correctly: yes
+$ ls -l adversarial.npz
+-rw-r--r-- 1 zham zham 41984 Dec  7 22:41 adversarial.npz</code></pre>
+<h3>Step 5: Take a token and submit</h3>
+<p>The challenge page takes a team name and returns a token once. The token goes to the submit endpoint with the file, and the server answers with the flag and a count of the samples it accepted.</p>
+<figure><img src="../assets/second-order-shadows-token.png" alt="The challenge page with the generated team token" loading="lazy"><figcaption>The challenge page with the generated team token</figcaption></figure>
+<pre class="console" data-label="KALI"><code>(zham㉿kali)-[/media/sf_downloads]
+$ curl -s -X POST http://189.31.34.141:9913/register -d &quot;team=Zeraxis&quot;
+{&quot;token&quot;:&quot;fo-Yu7qdioeZB7Q-LhzM1mJJd8&quot;}
+$ python3 starter/submit.py --token fo-Yu7qdioeZB7Q-LhzM1mJJd8
+{&quot;status&quot;:&quot;ok&quot;,&quot;flag&quot;:&quot;<span class="spoiler-inline">RAIJIN{t4rg3t3d_m4rg1n_m4st3r}</span>&quot;,&quot;n_ok&quot;:10}</code></pre>
+<h2><svg class="bolt" viewBox="0 0 24 48" aria-hidden="true"><path d="M15 1 L4 26 h9 l-4 21 L21 20 h-9 l4 -19 z" fill="#a8501d"/></svg><span>Flag</span></h2>
+<p>The flag came back from the validation server when it accepted the submission.</p>
+<div class="spoiler"><button class="spoiler-btn" type="button">click to reveal the flag</button><code class="spoiler-flag">RAIJIN{t4rg3t3d_m4rg1n_m4st3r}</code></div>
+<h2><svg class="bolt" viewBox="0 0 24 48" aria-hidden="true"><path d="M15 1 L4 26 h9 l-4 21 L21 20 h-9 l4 -19 z" fill="#a8501d"/></svg><span>Lessons Learned</span></h2>
+<ul><li>The evaluation script is the brief. Reading <code>evaluate.py</code> first turned the challenge from guesswork into five numeric targets.</li><li>A NumPy reimplementation of the forward and backward passes is enough for a targeted PGD. The absence of PyTorch was an inconvenience, not a blocker.</li><li>The clean prediction check is the proof that the weights loaded correctly. Without it, every later number would have been unfalsifiable.</li><li>Snapping the perturbation to the 1/255 grid is worth more than extra steps. It makes the L infinity exactly 45/255 instead of something that might have grazed the 0.18 limit.</li><li>Margins of 3.96 to 9.88 against a required 2.0 mean the server's own arithmetic cannot flip the result. Attack strength is what buys tolerance.</li></ul>
+<h2><svg class="bolt" viewBox="0 0 24 48" aria-hidden="true"><path d="M15 1 L4 26 h9 l-4 21 L21 20 h-9 l4 -19 z" fill="#a8501d"/></svg><span>References</span></h2>
+<ul><li>The evaluation script <code>evaluate.py</code> for the five acceptance checks and their thresholds</li><li>NumPy for the forward pass, the hand written backward pass and the PGD loop</li><li><code>pickle</code> for reading the <code>model.pth</code> checkpoint without a torch runtime</li><li>The FastAPI OpenAPI schema at <code>http://189.31.34.141:9913/openapi.json</code> for the register and submit endpoints</li><li>Goodfellow, Shlens and Szegedy for adversarial examples and the L infinity threat model</li><li>Madry, Goodfellow and Shamir for the projected gradient descent attack</li></ul>
+<hr>
+<p>THUNDER. LIGHTNING. FURY.</p></article>
+  <div class="pager"><a href="elektronikong-liham.html"><span>previous</span>Elektronikong Liham</a><a href="can-you-found-me.html" style="text-align:right"><span>next</span>Can you found me?</a></div>
+  <p class="closing"><svg class="boltmark" viewBox="0 0 24 48" aria-hidden="true">
+    <path d="M15 1 L4 26 h9 l-4 21 L21 20 h-9 l4 -19 z"/></svg>Thunder. Lightning. Fury.</p>
+</div>
+<script>
+(function(){
+  var reveal=function(el){el.classList.add('revealed')};
+  document.querySelectorAll('.spoiler-btn').forEach(function(b){
+    b.addEventListener('click',function(){reveal(b.parentElement)});
+  });
+  document.querySelectorAll('.spoiler-inline').forEach(function(s){
+    s.addEventListener('click',function(){reveal(s)});
+  });
+  document.querySelectorAll('.shot-cover').forEach(function(b){
+    b.addEventListener('click',function(){b.parentElement.classList.add('revealed')});
+  });
+})();
+</script>
+
+</body>
+</html>

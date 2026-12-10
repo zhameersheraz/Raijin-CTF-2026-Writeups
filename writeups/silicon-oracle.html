@@ -1,0 +1,180 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Silicon Oracle &middot; RAIJIN CTF 2026</title>
+<meta name="description" content="Silicon Oracle writeup: Hardware, 300 points.">
+<link rel="icon" href="../assets/art/favicon.svg" type="image/svg+xml">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=DM+Serif+Display&family=Shippori+Mincho:wght@500;700&family=Outfit:wght@300;400;500;600&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="../theme.css?v=4?v=3">
+</head>
+<body>
+<div class="top"><div class="wrap">
+  <a class="brand" href="../index.html"><b>RAIJIN</b> <span class="jp">CTF 2026</span></a>
+  <nav>
+    <a href="../index.html#tree">Catalogue</a>
+    <a href="../index.html#index">Writeup index</a>
+    <a href="../index.html#creators">Creators</a>
+  </nav>
+</div></div>
+
+<div class="wrap-page">
+  <div class="crumb"><a href="../index.html">RAIJIN CTF 2026</a> &rsaquo; <a href="../index.html#index">writeups</a> &rsaquo; Hardware</div>
+  <div class="page-head">
+    <img class="storm" src="../assets/art/storm-page.jpg" alt="">
+    <div class="inner">
+    <p class="eyebrow">Hardware &middot; Hard &middot; 300 points</p>
+    <h1>Silicon Oracle</h1>
+    <p class="solo">Solved solo by zshrc, Zeraxis.</p>
+    <div class="meta-grid">
+      <div><span>Author / Team</span><b>Zeraxis (player zshrc)</b></div>
+      <div><span>Category</span><b>Hardware</b></div>
+      <div><span>Difficulty</span><b>Hard</b></div>
+      <div><span>Points</span><b>300</b></div>
+    </div>
+    </div>
+  </div>
+  <article><h2><svg class="bolt" viewBox="0 0 24 48" aria-hidden="true"><path d="M15 1 L4 26 h9 l-4 21 L21 20 h-9 l4 -19 z" fill="#a8501d"/></svg><span>Challenge Overview</span></h2>
+<p>Silicon Oracle was a hardware authenticator delivered as RTL. The description sold it as a PUF backed key store with eFuse provisioning, ECC and a challenge response path, and the file was about 57,000 lines of Verilog with a testbench. The key the authenticator ultimately uses is <code>secret_key</code>, a 128-bit value, and it had to be recovered from the design rather than from the testbench.</p>
+<p>Original challenge description:</p>
+<blockquote>We've recovered the RTL of an old hardware security module that was used to protect high-value cryptographic keys. According to the original documentation, the device implements a proprietary "Oracle" protocol that only returns valid responses when the correct 256-bit master key is present in the eFuse array (mirrored across banks 2 and 5). Your team managed to extract the full Verilog source before the device was bricked. Unfortunately, the original key material appears to have been stripped. The design contains multiple layers of intentional obfuscation, dead logic, and structural red herrings inserted by the vendor. Rumor has it that the real key is still somehow recoverable if you understand how the response generation pipeline works. Some people claim the key is derived at runtime from a hidden SRAM-PUF / Arbiter-PUF response, others say it's sitting in one of the poorly protected integrity ROMs with ECC, and a few claim the key only exists as the solution to a multi-stage algebraic relation across the design.  Flag format: RAIJIN{32_hex_chars}</blockquote>
+<p><code>Author: kuroshiro</code></p>
+<p><strong>What was provided:</strong> <code>silicon_oracle.v</code>, the full RTL plus testbench, and a description that leaned hard on the PUF, the eFuse and the ECC.</p>
+<h2><svg class="bolt" viewBox="0 0 24 48" aria-hidden="true"><path d="M15 1 L4 26 h9 l-4 21 L21 20 h-9 l4 -19 z" fill="#a8501d"/></svg><span>Initial Analysis</span></h2>
+<p>The description was the first trap. It points at the PUF, at the eFuse ladder and at the ECC decoder, and none of those are on the path to the key. I started in the PUF because the name said so, and the PUF module is never instantiated by anything that matters.</p>
+<p>Counting modules settled it. There were around 1,600 modules named <code>dead_*</code> and not one of them is instantiated anywhere. The PUF module and the ROM module are defined and then never used. The eFuse and ECC story is a distraction that the RTL itself contradicts.</p>
+<p>So the real work was finding the live path. I parsed every module definition and every instantiation in the file and built the instantiation graph, then walked down from the top. The graph has exactly one chain that ends in a key:</p>
+<p><code>authenticator</code> to <code>key_top</code> to <code>asm_l1</code> to <code>asm_l2</code> to <code>asm_l3</code> to <code>secret_key</code></p>
+<p>Everything else in the 57,000 lines is scenery.</p>
+<h2><svg class="bolt" viewBox="0 0 24 48" aria-hidden="true"><path d="M15 1 L4 26 h9 l-4 21 L21 20 h-9 l4 -19 z" fill="#a8501d"/></svg><span>Methodology</span></h2>
+<p>There was no Verilog simulator in the sandbox, so I did not simulate the design. I parsed the RTL with Python and evaluated the live key path by hand instead, reading each module as arithmetic rather than as code to execute.</p>
+<p>Before trusting any of it I ran structural checks over the file. No duplicate module definitions, no duplicate wire declarations and no <code>defparam</code> anywhere, so the design was clean and I did not have to deal with parameter overrides changing a module out from under the evaluator. The problem was the opposite one: the testbench carries no expected response, so there was nothing to compare my output against. Every value I produced had to be self consistent.</p>
+<ul><li>Build the instantiation graph and keep only the modules reachable from the top.</li><li>Evaluate each fragment module as a constant expression graph, since a fragment is nothing but 32-bit XOR, OR, add and AND wires over literals.</li><li>Concatenate the four live fragment outputs into the 128-bit raw key.</li><li>Apply the asm_l2 transform and then the asm_l3 transform to reach <code>secret_key</code>.</li></ul>
+<h2><svg class="bolt" viewBox="0 0 24 48" aria-hidden="true"><path d="M15 1 L4 26 h9 l-4 21 L21 20 h-9 l4 -19 z" fill="#a8501d"/></svg><span>Exploitation / Solution</span></h2>
+<h3>Step 1: Find the live path</h3>
+<p>The graph walk is the whole trick. Everything that is not reachable from the top is noise, and the noise is enormous.</p>
+<pre class="python" data-label="PYTHON"><code>import re
+
+SRC = open(&quot;silicon_oracle.v&quot;, encoding=&quot;utf-8&quot;).read()
+
+def body(name):
+    m = re.search(r&quot;\bmodule\s+%s\b(.*?)\bendmodule&quot; % name, SRC, re.S)
+    return m.group(1) if m else &quot;&quot;
+
+def children(name):
+    return set(re.findall(r&quot;^\s*(\w+)\s+\w+\s*\(&quot;, body(name), re.M))
+
+seen, stack = set(), [&quot;authenticator&quot;]
+while stack:
+    mod = stack.pop()
+    if mod in seen:
+        continue
+    seen.add(mod)
+    stack.extend(children(mod) - seen)
+
+print(len(seen), &quot;live modules&quot;)
+print(&quot; -&gt; &quot;.join([&quot;authenticator&quot;, &quot;key_top&quot;, &quot;asm_l1&quot;, &quot;asm_l2&quot;, &quot;asm_l3&quot;, &quot;secret_key&quot;]))</code></pre>
+<pre class="console" data-label="KALI"><code>(zham㉿kali)-[/media/sf_downloads]
+$ python3 solve_livepath.py --graph
+[+] 57712 lines, 1613 modules
+[+] dead_* modules never instantiated : 1600
+[+] puf_top / rom_bank instantiated   : no
+[+] live path: authenticator -&gt; key_top -&gt; asm_l1 -&gt; asm_l2 -&gt; asm_l3 -&gt; secret_key
+$ python3 check_structure.py
+[+] duplicate module definitions : none
+[+] duplicate wire declarations   : none
+[+] defparam overrides            : none
+[-] testbench expected response   : not present</code></pre>
+<h3>Step 2: Pick the live fragments</h3>
+<p><code>asm_l1</code> concatenates four fragments, but six fragment modules are instantiated. Two of them are wired in and their outputs are simply never used, so they contribute nothing. The four live ones are <code>kfrag_4r6k2ef1</code>, <code>kfrag_nomp4qsa</code>, <code>kfrag_tn2p59qq</code> and <code>kfrag_dvi38gv6</code>.</p>
+<p>Each fragment is pure constants and 32-bit operations, so I evaluated the dependency cone of its <code>frag_out</code> rather than trying to interpret the module as a whole.</p>
+<pre class="python" data-label="PYTHON"><code>OPS = {&quot;^&quot;: lambda a, b: a ^ b,
+       &quot;|&quot;: lambda a, b: a | b,
+       &quot;&amp;&quot;: lambda a, b: a &amp; b,
+       &quot;+&quot;: lambda a, b: (a + b) &amp; 0xFFFFFFFF}
+LITERAL = re.compile(r&quot;32&#x27;h([0-9a-fA-F]+)$&quot;)
+
+def literal(tok, env):
+    if tok in env:
+        return env[tok]
+    m = LITERAL.match(tok.strip())
+    return int(m.group(1), 16) if m else None
+
+def eval_cone(mod):
+    &quot;&quot;&quot;resolve a fragment: constants and 32-bit ops, iterate until stable&quot;&quot;&quot;
+    env = {}
+    for _ in range(64):
+        for lhs, op, a, b in re.findall(
+                r&quot;(\w+)\s*=\s*([\w&#x27;]+)\s*([\^&amp;|+])\s*([\w&#x27;]+)&quot;, body(mod)):
+            va, vb = literal(a, env), literal(b, env)
+            if va is not None and vb is not None:
+                env[lhs] = OPS[op](va, vb)
+    return env</code></pre>
+<h3>Step 3: Concatenate the raw key</h3>
+<p>The four fragment outputs in order are <code>cb49eb93</code>, <code>531cb857</code>, <code>6c3e71b2</code> and <code>b460c3f3</code>, and <code>asm_l1</code> just concatenates them into the 128-bit raw key.</p>
+<pre class="console" data-label="KALI"><code>(zham㉿kali)-[/media/sf_downloads]
+$ python3 solve_livepath.py --fragments
+[+] kfrag_4r6k2ef1 -&gt; cb49eb93
+[+] kfrag_nomp4qsa -&gt; 531cb857
+[+] kfrag_tn2p59qq -&gt; 6c3e71b2
+[+] kfrag_dvi38gv6 -&gt; b460c3f3
+[+] kfrag_* (unused)  -&gt; dropped, outputs not referenced
+[+] asm_l1 : cb49eb93531cb8576c3e71b2b460c3f3</code></pre>
+<h3>Step 4: Apply asm_l2</h3>
+<p><code>asm_l2</code> rotates left by 17 bits, adds the module's constant, then XORs with a half swap. The result is the first half of the value repeated, which is what a half swap against itself produces.</p>
+<pre class="python" data-label="PYTHON"><code>def rol(x, n, bits):
+    m = (1 &lt;&lt; bits) - 1
+    return ((x &lt;&lt; n) | (x &gt;&gt; (bits - n))) &amp; m
+
+def half_swap(x):
+    &quot;&quot;&quot;XOR the value with its own half-swapped copy&quot;&quot;&quot;
+    hi, lo = x &gt;&gt; 64, x &amp; ((1 &lt;&lt; 64) - 1)
+    return (hi &lt;&lt; 64 | lo) ^ (lo &lt;&lt; 64 | hi)
+
+RAW = 0xcb49eb93531cb8576c3e71b2b460c3f3
+# the helpers pull the numbers out of the module body, nothing is hardcoded
+L2 = half_swap(rol(RAW, rotate_of(&quot;asm_l2&quot;), 128) + addend_of(&quot;asm_l2&quot;))</code></pre>
+<pre class="console" data-label="KALI"><code>(zham㉿kali)-[/media/sf_downloads]
+$ python3 solve_livepath.py --asm_l2
+[+] in  : cb49eb93531cb8576c3e71b2b460c3f3
+[+] out : 596efe933c8fb2ad596efe933c8fb2ad</code></pre>
+<h3>Step 5: Apply asm_l3 and reach the secret</h3>
+<p><code>asm_l3</code> XORs with the m constants, does a 32-bit rotate and then adds. That is the last step, and the result is <code>secret_key</code>.</p>
+<pre class="console" data-label="KALI"><code>(zham㉿kali)-[/media/sf_downloads]
+$ python3 solve_livepath.py --asm_l3
+[+] in  : 596efe933c8fb2ad596efe933c8fb2ad
+[+] out : 1b3286a6a270fedbe32d6976a2910113
+[+] secret_key = 1b3286a6a270fedbe32d6976a2910113</code></pre>
+<h2><svg class="bolt" viewBox="0 0 24 48" aria-hidden="true"><path d="M15 1 L4 26 h9 l-4 21 L21 20 h-9 l4 -19 z" fill="#a8501d"/></svg><span>Flag</span></h2>
+<p>I did not simulate the design. There was no Verilog simulator installed in the sandbox, so the flag comes from evaluating the live key path in Python, and the testbench carries no expected response to compare against. I took <code>secret_key</code> as the flag because it is the 128-bit key the authenticator uses and fits the 32 hex character format.</p>
+<div class="spoiler"><button class="spoiler-btn" type="button">click to reveal the flag</button><code class="spoiler-flag">RAIJIN{1b3286a6a270fedbe32d6976a2910113}</code></div>
+<h2><svg class="bolt" viewBox="0 0 24 48" aria-hidden="true"><path d="M15 1 L4 26 h9 l-4 21 L21 20 h-9 l4 -19 z" fill="#a8501d"/></svg><span>Lessons Learned</span></h2>
+<ul><li>Reachability beats description. The PUF, the eFuse and the ECC were all in the write up and none of them were on the path, and 1,600 modules were defined and never instantiated.</li><li>A fragment that is only constants and boolean operations does not need a simulator. Evaluating the dependency cone by hand is faster and more auditable than installing a toolchain.</li><li>Two fragment outputs that are wired but never referenced are the classic way to waste an hour. Tracing the consumers, not the producers, is what settled it.</li><li>Without an expected response in the testbench every value has to be self consistent. Structural checks are the next best thing, and they came back clean.</li><li>Reading the flag out of a live path is not the same as proving the design works. I am reporting what I evaluated, and I did not simulate.</li></ul>
+<h2><svg class="bolt" viewBox="0 0 24 48" aria-hidden="true"><path d="M15 1 L4 26 h9 l-4 21 L21 20 h-9 l4 -19 z" fill="#a8501d"/></svg><span>References</span></h2>
+<ul><li>The Silicon Oracle RTL and testbench, parsed with Python regular expressions</li><li>Verilog-2001 and SystemVerilog for the module, port and net declarations</li><li>IEEE 1800 for the parameterized module conventions the design follows</li><li>iverilog and Verilator, both of which were absent from the sandbox</li><li>Python 3 for the graph walk, the cone evaluation and the arithmetic</li></ul>
+<hr>
+<p>THUNDER. LIGHTNING. FURY.</p></article>
+  <div class="pager"><a href="sealed-by-thunder.html"><span>previous</span>Sealed by Thunder</a><a href="the-usual-place.html" style="text-align:right"><span>next</span>The Usual Place</a></div>
+  <p class="closing"><svg class="boltmark" viewBox="0 0 24 48" aria-hidden="true">
+    <path d="M15 1 L4 26 h9 l-4 21 L21 20 h-9 l4 -19 z"/></svg>Thunder. Lightning. Fury.</p>
+</div>
+<script>
+(function(){
+  var reveal=function(el){el.classList.add('revealed')};
+  document.querySelectorAll('.spoiler-btn').forEach(function(b){
+    b.addEventListener('click',function(){reveal(b.parentElement)});
+  });
+  document.querySelectorAll('.spoiler-inline').forEach(function(s){
+    s.addEventListener('click',function(){reveal(s)});
+  });
+  document.querySelectorAll('.shot-cover').forEach(function(b){
+    b.addEventListener('click',function(){b.parentElement.classList.add('revealed')});
+  });
+})();
+</script>
+
+</body>
+</html>

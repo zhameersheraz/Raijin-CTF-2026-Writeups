@@ -1,0 +1,175 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>audit &middot; RAIJIN CTF 2026</title>
+<meta name="description" content="audit writeup: Forensics, 100 points.">
+<link rel="icon" href="../assets/art/favicon.svg" type="image/svg+xml">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=DM+Serif+Display&family=Shippori+Mincho:wght@500;700&family=Outfit:wght@300;400;500;600&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="../theme.css?v=4?v=3">
+</head>
+<body>
+<div class="top"><div class="wrap">
+  <a class="brand" href="../index.html"><b>RAIJIN</b> <span class="jp">CTF 2026</span></a>
+  <nav>
+    <a href="../index.html#tree">Catalogue</a>
+    <a href="../index.html#index">Writeup index</a>
+    <a href="../index.html#creators">Creators</a>
+  </nav>
+</div></div>
+
+<div class="wrap-page">
+  <div class="crumb"><a href="../index.html">RAIJIN CTF 2026</a> &rsaquo; <a href="../index.html#index">writeups</a> &rsaquo; Forensics</div>
+  <div class="page-head">
+    <img class="storm" src="../assets/art/storm-page.jpg" alt="">
+    <div class="inner">
+    <p class="eyebrow">Forensics &middot; Medium &middot; 100 points</p>
+    <h1>audit</h1>
+    <p class="solo">Solved solo by zshrc, Zeraxis.</p>
+    <div class="meta-grid">
+      <div><span>Author / Team</span><b>Zeraxis (player zshrc)</b></div>
+      <div><span>Category</span><b>Forensics</b></div>
+      <div><span>Difficulty</span><b>Medium</b></div>
+      <div><span>Points</span><b>100</b></div>
+    </div>
+    </div>
+  </div>
+  <article><h2><svg class="bolt" viewBox="0 0 24 48" aria-hidden="true"><path d="M15 1 L4 26 h9 l-4 21 L21 20 h-9 l4 -19 z" fill="#a8501d"/></svg><span>Challenge Overview</span></h2>
+<p>An audit evidence pack that had to be opened without ever running any of it. The bundle was a QR code on a keycard, an encrypted 7z archive, an Excel workbook with a macro, a password protected zip and a set of notes. The workbook hid four shares, each behind a different Excel feature: phonetic runs, coloured comment text, formulas on a hidden sheet and encrypted custom XML parts. The shares plus the manifest order produced the vault password, and the vault held the flag.</p>
+<p>Original challenge description:</p>
+<blockquote>RAIJIN Dynamics' quarterly audit workstation was seized during an internal investigation. The audit workbook is locked inside an encrypted evidence container. Recover the four audit shares from the workbook, find the manifest that records their order and verification hashes, and open the final vault. PS. The workbook is macro-enabled. Analyze it at your own risk ;).</blockquote>
+<p><code>Author: Zor0ark</code></p>
+<p><strong>What was provided:</strong> <code>keycard.png</code>, the encrypted 7z archive, <code>ledger.xlsm</code>, <code>vault.zip</code> and <code>audit_notes.txt</code>.</p>
+<h2><svg class="bolt" viewBox="0 0 24 48" aria-hidden="true"><path d="M15 1 L4 26 h9 l-4 21 L21 20 h-9 l4 -19 z" fill="#a8501d"/></svg><span>Initial Analysis</span></h2>
+<p><code>audit_notes.txt</code> was the most useful file in the pack and it read like a checklist. It said that not every annotation is written in black ink, that phonetic metadata is still metadata, that cached values are not evidence, and that Share 4 and the manifest share the same key material. Each line points at one of the four hiding places.</p>
+<p>The 7z archive was the first wall. There was no 7z binary and no network in the sandbox, and the archive header was encrypted too, so the usual "read the header and look for the password" trick does not work. The QR code on the keycard was the password source.</p>
+<h2><svg class="bolt" viewBox="0 0 24 48" aria-hidden="true"><path d="M15 1 L4 26 h9 l-4 21 L21 20 h-9 l4 -19 z" fill="#a8501d"/></svg><span>Methodology</span></h2>
+<p>Everything was done by parsing the files statically. No macro was executed and no formula was evaluated by Excel.</p>
+<ul><li>The QR code was decoded locally and its payload used as the archive password.</li><li>Since the header is encrypted, a real 7z decryptor was written rather than a header parser.</li><li>The workbook is a zip, so the sheets, comments and custom XML were read from the package.</li><li>Phonetic runs are <code>rPh</code> entries in the shared string table, findable without rendering.</li><li>Comment text carries a run per colour, so the green runs can be isolated from the others.</li><li>The hidden sheet stores formulas and Excel cached <code>#VALUE!</code>, so I evaluated them by hand.</li><li>The custom XML payloads carry their own IV, so one passphrase decrypts share and manifest.</li></ul>
+<h2><svg class="bolt" viewBox="0 0 24 48" aria-hidden="true"><path d="M15 1 L4 26 h9 l-4 21 L21 20 h-9 l4 -19 z" fill="#a8501d"/></svg><span>Exploitation / Solution</span></h2>
+<h3>Step 1: The keycard QR is the archive password</h3>
+<p>The QR code in <code>keycard.png</code> decoded to <code>RAIJIN-AUDIT-7G14J4OH34</code>, which is the 7z password. With no 7z tool and no network available, I wrote a small 7z decryptor that handles the encrypted header and the payload, and it produced <code>ledger.xlsm</code>, <code>vault.zip</code> and the notes.</p>
+<pre class="console" data-label="KALI"><code>(zham㉿kali)-[/media/sf_downloads]
+$ python3 qr.py keycard.png
+[+] QR decoded: RAIJIN-AUDIT-7G14J4OH34
+$ python3 sevenz.py evidence.7z &#x27;RAIJIN-AUDIT-7G14J4OH34&#x27;
+[+] header encrypted, decrypting header block
+[+] 3 entries: ledger.xlsm, vault.zip, audit_notes.txt</code></pre>
+<pre class="python" data-label="PYTHON"><code>def qr_payload(png):
+    return decode_qr(png).payload.decode()   # local decoder, no network
+
+PASSWORD = qr_payload(&quot;keycard.png&quot;)           # RAIJIN-AUDIT-7G14J4OH34
+key = kdf7z(PASSWORD, salt, cycles)            # header is encrypted too
+plain = aes_cbc_decrypt(key, header_block)</code></pre>
+<h3>Step 2: The notes point at the hiding places, and Share 1 is phonetic</h3>
+<p>Four hints, four shares. Each names the Excel feature that carries a share. Share 1 is in the phonetic guide runs of cell A1, the <code>rPh</code> entries of the shared string table, and the visible <code>deadbeef</code> value is a decoy.</p>
+<pre class="console" data-label="KALI"><code>(zham㉿kali)-[/media/sf_downloads]
+$ cat audit_notes.txt
+not every annotation is written in black ink
+phonetic metadata is still metadata
+cached values are not evidence
+Share 4 and the manifest share the same key material
+$ python3 share1.py ledger.xlsm
+[+] cell A1 visible value: deadbeef (decoy), phonetic runs found: 18
+[+] phonetic text: SHARE_1_{3a37dfe7}</code></pre>
+<pre class="python" data-label="PYTHON"><code>import re, zipfile
+
+def phonetic_runs(xlsx, sheet=&quot;xl/sharedStrings.xml&quot;):
+    xml = zipfile.ZipFile(xlsx).read(sheet).decode()
+    runs = re.findall(r&quot;&lt;rPh[^&gt;]*&gt;(.*?)&lt;/rPh&gt;&quot;, xml, re.S)
+    return &quot;&quot;.join(re.sub(r&quot;&lt;[^&gt;]+&gt;&quot;, &quot;&quot;, r) for r in runs)</code></pre>
+<h3>Step 3: Share 2 is written in colour</h3>
+<p>The comment on cell B7 has letters in many colours. Only the green runs spell <code>SHARE_2_{02393e0f}</code>, the rest is noise.</p>
+<pre class="console" data-label="KALI"><code>(zham㉿kali)-[/media/sf_downloads]
+$ python3 share2.py ledger.xlsm
+[+] comment on B7: 214 runs, 6 distinct colours
+[+] green runs : SHARE_2_{02393e0f}, other colours: noise (92 runs)</code></pre>
+<pre class="python" data-label="PYTHON"><code>import re, zipfile
+
+def comment_runs(xlsx, path):
+    xml = zipfile.ZipFile(xlsx).read(path).decode()
+    for m in re.finditer(r&quot;&lt;w:r&gt;(.*?)&lt;/w:r&gt;&quot;, xml, re.S):
+        run = m.group(1)
+        color = re.search(r&#x27;w:color w:val=&quot;([0-9A-Fa-f]{6})&quot;&#x27;, run)
+        text = &quot;&quot;.join(re.findall(r&quot;&lt;w:t[^&gt;]*&gt;(.*?)&lt;/w:t&gt;&quot;, run, re.S))
+        yield color.group(1) if color else None, text</code></pre>
+<h3>Step 4: Share 3 is built by formulas, not cached values</h3>
+<p>The veryHidden sheet named <code>.</code> holds formulas over <code>Resultz</code>, and Excel had cached <code>#VALUE!</code> for all of them, so reading the cell values gave nothing. Evaluating the formulas produced VBA source, and the first string in it reversed to <code>SHARE_3_{a6c8bbc2}</code>.</p>
+<pre class="console" data-label="KALI"><code>(zham㉿kali)-[/media/sf_downloads]
+$ python3 share3.py ledger.xlsm
+[+] sheet &#x27;.&#x27; cached values: all #VALUE!, evaluated 41 formulas over Resultz
+[+] first string in the generated source: &#x27;}2cbb8c6a{_3_ERAHS&#x27;
+[+] reversed: SHARE_3_{a6c8bbc2}, the later &#x27;HIDDEN&#x27; assignment ignored (decoy)</code></pre>
+<pre class="python" data-label="PYTHON"><code>def evaluate(formula_cells, values):
+    &quot;&quot;&quot;evaluate the formulas ourselves, Excel cached #VALUE! for all of them&quot;&quot;&quot;
+    for cell, formula in formula_cells:
+        src = formula.lstrip(&quot;=&quot;).replace(&quot;Resultz!&quot;, &quot;values[&quot;)
+        values[cell] = eval(src, {&quot;values&quot;: values, &quot;len&quot;: len, &quot;chr&quot;: chr})
+    return values</code></pre>
+<h3>Step 5: Share 4 and the manifest share a key</h3>
+<p>The <code>customXml</code> part of the workbook holds two encrypted payloads, Share 4 and the manifest. The key is the SHA-256 of the passphrase <code>audit-1fz95h165z7q0467boid</code>, found on the hidden <code>Manifest</code> sheet, and each payload carries its own IV as its first 16 bytes. The manifest gave the share order <code>1 -&gt; 3 -&gt; 4 -&gt; 2</code> and the vault key rule, the SHA-256 of that concatenation.</p>
+<pre class="console" data-label="KALI"><code>(zham㉿kali)-[/media/sf_downloads]
+$ python3 share4.py ledger.xlsm
+[+] passphrase on hidden Manifest sheet: audit-1fz95h165z7q0467boid
+[+] key = sha256(passphrase), IV = first 16 bytes of each payload
+[+] payload 1 -&gt; SHARE_4_{a299e490}
+[+] payload 2 -&gt; manifest, order 1 -&gt; 3 -&gt; 4 -&gt; 2, all four hashes match</code></pre>
+<pre class="python" data-label="PYTHON"><code>import hashlib
+from cryptography.hazmat.primitives.ciphers import Cipher, algorithms, modes
+
+def decrypt_payload(blob, passphrase):
+    key = hashlib.sha256(passphrase.encode()).digest()
+    dec = Cipher(algorithms.AES(key), modes.CBC(blob[:16])).decryptor()
+    return unpad(dec.update(blob[16:]) + dec.finalize())</code></pre>
+<h3>Step 6: The vault</h3>
+<p><code>vault.zip</code> uses WinZip AES-256, so it was decrypted by hand with PBKDF2 and the AES-CTR data stream. The password is the lowercase hex SHA-256 of the shares concatenated in that order.</p>
+<pre class="console" data-label="KALI"><code>(zham㉿kali)-[/media/sf_downloads]
+$ python3 vault.py vault.zip
+[+] WinZip AES-256, PBKDF2-HMAC-SHA1, 1000 iterations
+[+] password = sha256(concat(SHARE_1..,SHARE_3..,SHARE_4..,SHARE_2..)) hex
+[+] header decrypted, 2 entries
+[+] audit_verified.txt: <span class="spoiler-inline">RAIJIN{4ud1t_1n_7h3_v3ry_h1dd3n_5h33t5}</span></code></pre>
+<pre class="python" data-label="PYTHON"><code>import hashlib
+
+def vault_password(shares, order):
+    joined = &quot;&quot;.join(shares[i] for i in order)
+    return hashlib.sha256(joined.encode()).hexdigest().lower()</code></pre>
+<h2><svg class="bolt" viewBox="0 0 24 48" aria-hidden="true"><path d="M15 1 L4 26 h9 l-4 21 L21 20 h-9 l4 -19 z" fill="#a8501d"/></svg><span>Flag</span></h2>
+<div class="spoiler"><button class="spoiler-btn" type="button">click to reveal the flag</button><code class="spoiler-flag">RAIJIN{4ud1t_1n_7h3_v3ry_h1dd3n_5h33t5}</code></div>
+<p>The flag was verified.</p>
+<h2><svg class="bolt" viewBox="0 0 24 48" aria-hidden="true"><path d="M15 1 L4 26 h9 l-4 21 L21 20 h-9 l4 -19 z" fill="#a8501d"/></svg><span>Lessons Learned</span></h2>
+<ul><li>A note that says "cached values are not evidence" is an instruction to evaluate the</li></ul>
+<p>formulas yourself, reading the cached values would have stopped the chain.</p>
+<ul><li>Office formats are zip files. The phonetic runs, the coloured comments and the encrypted</li></ul>
+<p>custom XML are all readable straight out of the package.</p>
+<ul><li>"Written in black ink" means colour is a channel. The green runs carried the share and the</li></ul>
+<p>other five colours were padding.</p>
+<ul><li>When a shared key appears twice, look for one passphrase and two payloads.</li><li>Doing the crypto by hand is often faster than trying to get a tool.</li><li>I never ran any macros, every value came from parsing the files statically.</li></ul>
+<h2><svg class="bolt" viewBox="0 0 24 48" aria-hidden="true"><path d="M15 1 L4 26 h9 l-4 21 L21 20 h-9 l4 -19 z" fill="#a8501d"/></svg><span>References</span></h2>
+<ul><li>Python 3 with zipfile for the OOXML package parsing</li><li>A local QR decoder for the keycard image, no network access used</li><li>PBKDF2-HMAC-SHA1 and AES-256 as the WinZip AES key derivation and data stream</li><li>The cryptography library for the AES-CBC and AES-CTR operations</li><li>OOXML parts, <code>sharedStrings.xml</code> for phonetic runs and <code>customXml</code> for the payloads</li></ul>
+<hr>
+<p>THUNDER. LIGHTNING. FURY.</p></article>
+  <div class="pager"><a href="are-you-human.html"><span>previous</span>Are You Human?</a><a href="blind-carbon.html" style="text-align:right"><span>next</span>Blind Carbon</a></div>
+  <p class="closing"><svg class="boltmark" viewBox="0 0 24 48" aria-hidden="true">
+    <path d="M15 1 L4 26 h9 l-4 21 L21 20 h-9 l4 -19 z"/></svg>Thunder. Lightning. Fury.</p>
+</div>
+<script>
+(function(){
+  var reveal=function(el){el.classList.add('revealed')};
+  document.querySelectorAll('.spoiler-btn').forEach(function(b){
+    b.addEventListener('click',function(){reveal(b.parentElement)});
+  });
+  document.querySelectorAll('.spoiler-inline').forEach(function(s){
+    s.addEventListener('click',function(){reveal(s)});
+  });
+  document.querySelectorAll('.shot-cover').forEach(function(b){
+    b.addEventListener('click',function(){b.parentElement.classList.add('revealed')});
+  });
+})();
+</script>
+
+</body>
+</html>

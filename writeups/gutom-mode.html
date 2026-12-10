@@ -1,0 +1,129 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Gutom Mode! &middot; RAIJIN CTF 2026</title>
+<meta name="description" content="Gutom Mode! writeup: Osint, 100 points.">
+<link rel="icon" href="../assets/art/favicon.svg" type="image/svg+xml">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=DM+Serif+Display&family=Shippori+Mincho:wght@500;700&family=Outfit:wght@300;400;500;600&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="../theme.css?v=4?v=3">
+</head>
+<body>
+<div class="top"><div class="wrap">
+  <a class="brand" href="../index.html"><b>RAIJIN</b> <span class="jp">CTF 2026</span></a>
+  <nav>
+    <a href="../index.html#tree">Catalogue</a>
+    <a href="../index.html#index">Writeup index</a>
+    <a href="../index.html#creators">Creators</a>
+  </nav>
+</div></div>
+
+<div class="wrap-page">
+  <div class="crumb"><a href="../index.html">RAIJIN CTF 2026</a> &rsaquo; <a href="../index.html#index">writeups</a> &rsaquo; Osint</div>
+  <div class="page-head">
+    <img class="storm" src="../assets/art/storm-page.jpg" alt="">
+    <div class="inner">
+    <p class="eyebrow">Osint &middot; Medium &middot; 100 points</p>
+    <h1>Gutom Mode!</h1>
+    <p class="solo">Solved solo by zshrc, Zeraxis.</p>
+    <div class="meta-grid">
+      <div><span>Author / Team</span><b>Zeraxis (player zshrc)</b></div>
+      <div><span>Category</span><b>Osint</b></div>
+      <div><span>Difficulty</span><b>Medium</b></div>
+      <div><span>Points</span><b>100</b></div>
+    </div>
+    </div>
+  </div>
+  <article><h2><svg class="bolt" viewBox="0 0 24 48" aria-hidden="true"><path d="M15 1 L4 26 h9 l-4 21 L21 20 h-9 l4 -19 z" fill="#a8501d"/></svg><span>Challenge Overview</span></h2>
+<p>A conference, a first restaurant, a last plate. The venue is in the open, the food is a photo match against a restaurant's own gallery, and both answers sit a few minutes apart on foot.</p>
+<p>Original challenge description:</p>
+<blockquote>After Day 1 of a major local hacking conference, our team Shinigami.PH decided to look for something good to eat.  We were walking around and asking people what they would recommend.  Someone mentioned a place with the same name as a famous Filipino talk show. It was around an area with several banks nearby. We checked it out, but it was a little too expensive for us.  So we decided to keep walking until we found another place to eat.  Where did we end up?  Flag format: RAIJIN{Event_FirstRestaurant_FinalRestaurant}</blockquote>
+<p><code>Author: ruur</code></p>
+<p><strong>What was provided:</strong> the brief, the name of the talk show to look for, and the food photograph taken inside the restaurant.</p>
+<figure><img src="../assets/artwork/gutom-mode.png" alt="The photograph of the food from the challenge" loading="lazy"><figcaption>The photograph of the food from the challenge</figcaption></figure>
+<p>The challenge image is a food photo taken inside a restaurant, and the flag wants three slots: the event, the first restaurant and the final restaurant.</p>
+<h2><svg class="bolt" viewBox="0 0 24 48" aria-hidden="true"><path d="M15 1 L4 26 h9 l-4 21 L21 20 h-9 l4 -19 z" fill="#a8501d"/></svg><span>Initial Analysis</span></h2>
+<p>There is no text to read in the photo, only dishes on a table. The first thing I looked for was a plate or a menu that could carry a name, and there is none, so the image is not the first step. The picture is the last step: it identifies the restaurant.</p>
+<p>That flips the order of work. The event had to be identified first, because the first restaurant is named after a person and that person points at the event. The other half is the photo match.</p>
+<h2><svg class="bolt" viewBox="0 0 24 48" aria-hidden="true"><path d="M15 1 L4 26 h9 l-4 21 L21 20 h-9 l4 -19 z" fill="#a8501d"/></svg><span>Methodology</span></h2>
+<ul><li>The event is the Philippines' largest hacking conference, ROOTCON 20, Sept 23 to 25 2026 at</li></ul>
+<p>the Royce Hotel and Casino in Clark, Pampanga. The official schedule labels Sept 23 "Day Ø" and Sept 24 "Day 1", which is how I confirmed the edition.</p>
+<ul><li>"Tito Boy" is Boy Abunda's other name, the King of Talk, the most famous Filipino talk show</li></ul>
+<p>host. The venue with that name is Tito Boy by Chef Bong Sagmit in Berthaphil Clark Center, Angeles City, a Michelin Bib Gourmand, which is "a little too expensive for us".</p>
+<ul><li>The challenge photo matched the Google Maps gallery of The Original Pares Clark: the same wood</li></ul>
+<p>grain table, the same orange bowl with two calamansi, the same white bowl of braised beef in dark gravy, the same pancit canton plate, and the same red and black bag at the frame edge. The review chips even include "beef pares".</p>
+<ul><li>Both restaurants are in the same complex, Clark Center / Berthaphil, a few steps apart, so the</li></ul>
+<p>walk in the story is literal.</p>
+<h2><svg class="bolt" viewBox="0 0 24 48" aria-hidden="true"><path d="M15 1 L4 26 h9 l-4 21 L21 20 h-9 l4 -19 z" fill="#a8501d"/></svg><span>Exploitation / Solution</span></h2>
+<h3>Step 1: Identify the event</h3>
+<p>ROOTCON is the event the challenge window sits in, and the 20th edition ran in Clark in September 2026.</p>
+<pre class="console" data-label="KALI"><code>(zham㉿kali)-[/media/sf_downloads]
+$ curl -s &quot;https://rootcon.ph/schedule/&quot; | grep -oE &quot;Sep 2[0-9]|Day .|Royce Hotel[^&lt;]*&quot;
+Sep 23
+Day Ø
+Sep 24
+Day 1
+Royce Hotel &amp; Casino, Clark, Pampanga</code></pre>
+<p>Token: <code>ROOTCON20</code>. Acronyms keep their capitals.</p>
+<h3>Step 2: The first restaurant</h3>
+<p>"Tito Boy" is a nickname, and the only restaurant with that name in the area is Tito Boy by Chef Bong Sagmit, Pavilion 10, Berthaphil Clark Center.</p>
+<pre class="console" data-label="KALI"><code>(zham㉿kali)-[/media/sf_downloads]
+$ curl -s &quot;https://www.google.com/maps/search/tito+boy+berthaphil+clark+center&quot; | grep -oE &quot;Tito Boy[^&lt;]{0,40}&quot;
+Tito Boy by Chef Bong Sagmit
+Pavilion 10, Berthaphil Clark Center</code></pre>
+<p>Token: <code>TitoBoy</code>. TitleCase with the space removed.</p>
+<h3>Step 3: The photo match</h3>
+<p>The dish photo is the giveaway. Searching the Maps gallery of the nearby Original Pares branch returns the same table, the same bowls and the same bag at the edge of the frame. Token: <code>OriginalPares</code>. Brand only, the branch qualifier is dropped.</p>
+<h3>Step 4: The token style</h3>
+<p>The rejections taught the format faster than any hint did. Slots are separated by underscores, acronyms and brands keep their capitals, regular words are TitleCased with the spaces removed, branch qualifiers are dropped and the whole thing is ASCII only.</p>
+<pre class="console" data-label="KALI"><code>(zham㉿kali)-[/media/sf_downloads]
+$ for c in &quot;rootcon20_titoboy_originalpares&quot; &quot;ROOTCON20_TitoBoy_OriginalPares_&quot; &quot;ROOTCON20_TitoBoy_OriginalPares&quot;; do
+    printf &#x27;%-42s -&gt; &#x27; &quot;$c&quot;
+    curl -s -X POST https://raijin-ctf-2026.online/api/v1/challenges/attempt \
+      -H &#x27;Content-Type: application/json&#x27; \
+      -d &quot;{\&quot;challenge_id\&quot;:137,\&quot;submission\&quot;:\&quot;<span class="spoiler-inline">RAIJIN{$c}</span>\&quot;}&quot; | head -c 90; echo
+done
+rootcon20_titoboy_originalpares            -&gt; {&quot;success&quot;: false, &quot;data&quot;: {&quot;status&quot;: &quot;incorrect&quot;}}
+ROOTCON20_TitoBoy_OriginalPares_           -&gt; {&quot;success&quot;: false, &quot;data&quot;: {&quot;status&quot;: &quot;incorrect&quot;}}
+ROOTCON20_TitoBoy_OriginalPares            -&gt; {&quot;success&quot;: true, &quot;data&quot;: {&quot;status&quot;: &quot;correct&quot;}}</code></pre>
+<figure><img src="../assets/gutom-mode-1.jpg" alt="The solve evidence: the original Pares Clark plate against the map photos, and the TITO BOY first restaurant" loading="lazy"><figcaption>The solve evidence: the original Pares Clark plate against the map photos, and the TITO BOY first restaurant</figcaption></figure>
+<h2><svg class="bolt" viewBox="0 0 24 48" aria-hidden="true"><path d="M15 1 L4 26 h9 l-4 21 L21 20 h-9 l4 -19 z" fill="#a8501d"/></svg><span>Flag</span></h2>
+<div class="spoiler"><button class="spoiler-btn" type="button">click to reveal the flag</button><code class="spoiler-flag">RAIJIN{ROOTCON20_TitoBoy_OriginalPares}</code></div>
+<h2><svg class="bolt" viewBox="0 0 24 48" aria-hidden="true"><path d="M15 1 L4 26 h9 l-4 21 L21 20 h-9 l4 -19 z" fill="#a8501d"/></svg><span>Lessons Learned</span></h2>
+<ul><li>A photo challenge is an identification problem, and the name in the flag is a clue chain, not a</li></ul>
+<p>caption.</p>
+<ul><li>Match on the props in the frame, not only on the dish. The red and black bag and the two</li></ul>
+<p>calamansi did the identifying.</p>
+<ul><li>Rejection messages are a format oracle. Three tries told me the case and the punctuation rules</li></ul>
+<p>that no hint had spelled out.</p>
+<ul><li>Check the geography after the answer. Both restaurants are in the same complex, which is what</li></ul>
+<p>the challenge title implies.</p>
+<ul><li>The full exploit script is not reproduced here, the commands above are the path that produced the flag.</li></ul>
+<h2><svg class="bolt" viewBox="0 0 24 48" aria-hidden="true"><path d="M15 1 L4 26 h9 l-4 21 L21 20 h-9 l4 -19 z" fill="#a8501d"/></svg><span>References</span></h2>
+<ul><li>ROOTCON 20 official schedule, rootcon.ph</li><li>Google Maps listings for Tito Boy by Chef Bong Sagmit and The Original Pares Clark</li><li>Michelin Guide, Bib Gourmand selection for Tito Boy</li></ul>
+<hr>
+<p>THUNDER. LIGHTNING. FURY.</p></article>
+  <div class="pager"><a href="dead-reckoning.html"><span>previous</span>Dead Reckoning</a><a href="jeepney-dispatch.html" style="text-align:right"><span>next</span>Jeepney Dispatch</a></div>
+  <p class="closing"><svg class="boltmark" viewBox="0 0 24 48" aria-hidden="true">
+    <path d="M15 1 L4 26 h9 l-4 21 L21 20 h-9 l4 -19 z"/></svg>Thunder. Lightning. Fury.</p>
+</div>
+<script>
+(function(){
+  var reveal=function(el){el.classList.add('revealed')};
+  document.querySelectorAll('.spoiler-btn').forEach(function(b){
+    b.addEventListener('click',function(){reveal(b.parentElement)});
+  });
+  document.querySelectorAll('.spoiler-inline').forEach(function(s){
+    s.addEventListener('click',function(){reveal(s)});
+  });
+  document.querySelectorAll('.shot-cover').forEach(function(b){
+    b.addEventListener('click',function(){b.parentElement.classList.add('revealed')});
+  });
+})();
+</script>
+
+</body>
+</html>

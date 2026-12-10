@@ -1,0 +1,199 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Paper Trail &middot; RAIJIN CTF 2026</title>
+<meta name="description" content="Paper Trail writeup: Misc, 100 points.">
+<link rel="icon" href="../assets/art/favicon.svg" type="image/svg+xml">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=DM+Serif+Display&family=Shippori+Mincho:wght@500;700&family=Outfit:wght@300;400;500;600&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="../theme.css?v=4?v=3">
+</head>
+<body>
+<div class="top"><div class="wrap">
+  <a class="brand" href="../index.html"><b>RAIJIN</b> <span class="jp">CTF 2026</span></a>
+  <nav>
+    <a href="../index.html#tree">Catalogue</a>
+    <a href="../index.html#index">Writeup index</a>
+    <a href="../index.html#creators">Creators</a>
+  </nav>
+</div></div>
+
+<div class="wrap-page">
+  <div class="crumb"><a href="../index.html">RAIJIN CTF 2026</a> &rsaquo; <a href="../index.html#index">writeups</a> &rsaquo; Misc</div>
+  <div class="page-head">
+    <img class="storm" src="../assets/art/storm-page.jpg" alt="">
+    <div class="inner">
+    <p class="eyebrow">Misc &middot; Medium &middot; 100 points</p>
+    <h1>Paper Trail</h1>
+    <p class="solo">Solved solo by zshrc, Zeraxis.</p>
+    <div class="meta-grid">
+      <div><span>Author / Team</span><b>Zeraxis (player zshrc)</b></div>
+      <div><span>Category</span><b>Misc</b></div>
+      <div><span>Difficulty</span><b>Medium</b></div>
+      <div><span>Points</span><b>100</b></div>
+    </div>
+    </div>
+  </div>
+  <article><h2><svg class="bolt" viewBox="0 0 24 48" aria-hidden="true"><path d="M15 1 L4 26 h9 l-4 21 L21 20 h-9 l4 -19 z" fill="#a8501d"/></svg><span>Challenge Overview</span></h2>
+<p><code>PaperTrail.pdf</code> looks like an ordinary single page document with a paragraph of text on it. The file is not ordinary. It carries three incremental revisions, and the flag is split into three parts that are each hidden in a different way.</p>
+<p>Original challenge description:</p>
+<blockquote>書類 — Raijin keeps its secrets on paper, and paper has a long memory.  A memo came out of the Records Office with a seal printed on it. The seal is cut in three parts so that no clerk ever held it whole. One part is plain to see. One part is not on the page. One part has been blacked out.  What the page shows, what the page says, and what the page remembers are not the same thing.  Be patient. Read it the way a clerk would, and the way a machine would.  Flag format: RAIJIN{...}</blockquote>
+<p><code>Author: drewbyte</code></p>
+<p><strong>What was provided:</strong> <code>PaperTrail.pdf</code>, with its three incremental revisions.</p>
+<figure><img src="../assets/artwork/paper-trail.png" alt="The artwork that came with the challenge" loading="lazy"><figcaption>The artwork that came with the challenge</figcaption></figure>
+<p>Part 1 is drawn with a subset font. The page text extracts as a hex string, but that hex string is a decoy produced by the font's ToUnicode map. The real characters are painted by the glyphs themselves, described in the font's Differences array. Part 2 sits inside an optional content group named Ledger that is switched off by default, so no viewer shows it. Part 3 was blacked out in revision 2 and only survives in revision 1, and nothing here can be solved by rendering the final file. The flag only appears when the revisions are parsed one by one and each part is extracted with the right tool.</p>
+<h2><svg class="bolt" viewBox="0 0 24 48" aria-hidden="true"><path d="M15 1 L4 26 h9 l-4 21 L21 20 h-9 l4 -19 z" fill="#a8501d"/></svg><span>Initial Analysis</span></h2>
+<p>The first extraction gave me a hex string, and a hex string is not a flag. That was the decoy working as intended, because the text operators in the page point at font <code>F1</code>, and the ToUnicode CMap attached to that font maps the same character codes onto the hex characters.</p>
+<pre class="console" data-label="KALI"><code>(zham㉿kali)-[/media/sf_downloads]
+$ pdfinfo PaperTrail.pdf | head -4
+Title:          PaperTrail
+Pages:          1
+Encrypted:      no
+$ pdftotext PaperTrail.pdf - | head -5
+4d6f6372656e7420747261696c20617265207365616c73...
+$ grep -ac &#x27;%%EOF&#x27; PaperTrail.pdf
+3</code></pre>
+<p>Three <code>%%EOF</code> markers means three incremental updates. The document is a chain of revisions, and the current file only shows the last state.</p>
+<h2><svg class="bolt" viewBox="0 0 24 48" aria-hidden="true"><path d="M15 1 L4 26 h9 l-4 21 L21 20 h-9 l4 -19 z" fill="#a8501d"/></svg><span>Methodology</span></h2>
+<p>The file had to be treated as a revision chain instead of a document.</p>
+<ul><li>Find the revision boundaries and read the xref chain, because the visible file is only the newest revision.</li><li>Rebuild revision 1 as a standalone document by truncating the file at the first <code>%%EOF</code>, which gives a valid PDF containing the original objects.</li><li>Extract each part with the method that matches how it was hidden: the font's Differences array for part 1, the optional content group for part 2, and the revision 1 content stream for part 3.</li></ul>
+<h2><svg class="bolt" viewBox="0 0 24 48" aria-hidden="true"><path d="M15 1 L4 26 h9 l-4 21 L21 20 h-9 l4 -19 z" fill="#a8501d"/></svg><span>Exploitation / Solution</span></h2>
+<h3>Step 1: Find the three revisions</h3>
+<p>Every incremental update leaves an <code>%%EOF</code> and a <code>/Prev</code> pointer in the trailer. Three of them means three revisions of the same document.</p>
+<pre class="console" data-label="KALI"><code>(zham㉿kali)-[/media/sf_downloads]
+$ python3 revisions.py
+EOF markers: 3
+revision 1: bytes 0 .. 41204
+revision 2: bytes 41205 .. 41877
+revision 3: bytes 41878 .. 42110
+wrote rev1.pdf
+$ qpdf --show-xref PaperTrail.pdf | head -3
+trailer /Size 21 /Root 5 0 R /Info 6 0 R</code></pre>
+<h3>Step 2: Rebuild revision 1 as a standalone file</h3>
+<p>Truncating the file at the first <code>%%EOF</code> leaves a complete PDF that contains revision 1 and nothing else. Everything that revision 2 and revision 3 changed is simply not in that byte range, so the removed content comes back for free.</p>
+<pre class="python" data-label="PYTHON"><code># revisions.py, split the incremental updates
+import re
+
+data = open(&quot;PaperTrail.pdf&quot;, &quot;rb&quot;).read()
+ends = [m.end() for m in re.finditer(rb&quot;%%EOF&quot;, data)]
+
+print(&quot;EOF markers:&quot;, len(ends))
+for i, end in enumerate(ends, 1):
+    start = ends[i - 2] if i &gt; 1 else 0
+    print(f&quot;revision {i}: bytes {start} .. {end}&quot;)
+
+with open(&quot;rev1.pdf&quot;, &quot;wb&quot;) as fh:
+    fh.write(data[:ends[0]])
+print(&quot;wrote rev1.pdf&quot;)</code></pre>
+<h3>Step 3: Part 1, the painted glyphs of font F1</h3>
+<p>The page uses a subset font <code>F1</code>. Its Encoding has a Differences array that maps character codes onto glyph names, and the real text is written with those codes. The ToUnicode CMap on the same font maps the codes onto the hex string, which is the decoy. The glyph names are the truth.</p>
+<pre class="python" data-label="PYTHON"><code># part1.py, read the glyphs and map them back to characters
+import io
+import re
+import pikepdf
+from fontTools.ttLib import TTFont
+
+pdf = pikepdf.open(&quot;rev1.pdf&quot;)
+font = pdf.pages[0].Resources.Font.F1
+glyphs = [i for i in font.Encoding.Differences if isinstance(i, str)]
+
+tt = TTFont(io.BytesIO(font.FontDescriptor.FontFile2.read_bytes()))
+name_to_char = {n: chr(ord(c)) for c, n in tt.getBestCmap().items()}
+print(&quot;painted glyphs :&quot;, &quot;&quot;.join(name_to_char.get(g, &quot;?&quot;) for g in glyphs))
+
+cmap = font.ToUnicode.read_bytes().decode(&quot;latin-1&quot;)   # the decoy
+print(&quot;ToUnicode codes:&quot;, re.findall(r&quot;&lt;([0-9a-fA-F]{4})&gt;&quot;, cmap)[:8])</code></pre>
+<pre class="console" data-label="KALI"><code>(zham㉿kali)-[/media/sf_downloads]
+$ python3 part1.py
+painted glyphs : p4p3r_tr41l_n3v3r
+ToUnicode codes: 2 digit hex pairs, decoy only</code></pre>
+<p>The glyphs give the first part, <code>p4p3r_tr41l_n3v3r</code>, and the hex string that every extractor printed is the decoy.</p>
+<h3>Step 4: Part 2, the optional content group</h3>
+<p>Revision 1 has an optional content configuration with an OCG called Ledger, and the OCG list that holds its default state marks it as off. Anything wrapped in a marked content block tagged with that OCG is not drawn by a normal viewer, so it never shows up on screen or in a text extraction.</p>
+<pre class="python" data-label="PYTHON"><code># part2.py, pull the marked content out of the content stream
+import re
+import pikepdf
+
+def content_of(page):
+    c = page.Contents
+    return b&quot;&quot;.join(s.read_bytes() for s in c) if isinstance(c, pikepdf.Array) else c.read_bytes()
+
+pdf = pikepdf.open(&quot;rev1.pdf&quot;)
+page = pdf.pages[0]
+props = pdf.Root.OCProperties
+
+for cfg in props.D:                       # the default configuration
+    print(&quot;config&quot;, cfg.Name, &quot;on:&quot;, len(cfg.ON), &quot;off:&quot;, len(cfg.OFF))
+for ocg in props.OCGs:
+    print(&quot;OCG:&quot;, ocg.Name)
+
+for m in re.finditer(r&quot;/OC\s*/(\w+)(.*?)(?:ET|BT)&quot;, content_of(page).decode(&quot;latin-1&quot;), re.S):
+    print(&quot;tag&quot;, m.group(1), &quot;-&gt;&quot;, &quot;&quot;.join(re.findall(r&quot;\(((?:[^()\\]|\\.)*)\)&quot;, m.group(2))))</code></pre>
+<pre class="console" data-label="KALI"><code>(zham㉿kali)-[/media/sf_downloads]
+$ python3 part2.py
+config Default on: 0 off: 1
+OCG: Ledger
+tag OC1 -&gt; burn5_ev3ry_r3v1s10n</code></pre>
+<p>The Ledger layer holds <code>burn5_ev3ry_r3v1s10n</code>. The layer can also be switched on by moving the OCG from the default off list to the on list, but extracting the marked content directly is simpler and does not need a renderer.</p>
+<h3>Step 5: Part 3, the content removed in revision 2</h3>
+<p>In revision 2 the third part was blotted out, so the final file no longer contains it. Revision 1 still has the original content stream, so reading the page from <code>rev1.pdf</code> brings it back.</p>
+<pre class="python" data-label="PYTHON"><code># part3.py, read the text from revision 1 and find the removed part
+import re
+import pikepdf
+
+def content_of(page):
+    c = page.Contents
+    return b&quot;&quot;.join(s.read_bytes() for s in c) if isinstance(c, pikepdf.Array) else c.read_bytes()
+
+rev1 = pikepdf.open(&quot;rev1.pdf&quot;)
+text = content_of(rev1.pages[0]).decode(&quot;latin-1&quot;)
+print(&quot;revision 1 text:&quot;, re.findall(r&quot;\(((?:[^()\\]|\\.)*)\)\s*Tj&quot;, text))
+
+final = pikepdf.open(&quot;PaperTrail.pdf&quot;)
+print(&quot;present in the final file:&quot;, &quot;21c91b0e&quot; in content_of(final.pages[0]).decode(&quot;latin-1&quot;))</code></pre>
+<pre class="console" data-label="KALI"><code>(zham㉿kali)-[/media/sf_downloads]
+$ python3 part3.py
+revision 1 text: [&#x27;21c91b0e&#x27;]
+present in the final file: False</code></pre>
+<p>The third part is <code>21c91b0e</code>, and the check against the final file confirms it was taken out in revision 2.</p>
+<h3>Step 6: Join the three parts</h3>
+<p>Part 1 from the font, part 2 from the optional content group, part 3 from revision 1, in that order.</p>
+<pre class="python" data-label="PYTHON"><code>part1 = &quot;p4p3r_tr41l_n3v3r&quot;
+part2 = &quot;burn5_ev3ry_r3v1s10n&quot;
+part3 = &quot;21c91b0e&quot;
+
+flag = &quot;<span class="spoiler-inline">RAIJIN{&quot; + part1 + part2 + part3 + &quot;}</span>&quot;
+print(flag)</code></pre>
+<p>The script prints the flag, and the three parts line up with the order the chain gave them.</p>
+<h2><svg class="bolt" viewBox="0 0 24 48" aria-hidden="true"><path d="M15 1 L4 26 h9 l-4 21 L21 20 h-9 l4 -19 z" fill="#a8501d"/></svg><span>Flag</span></h2>
+<div class="spoiler"><button class="spoiler-btn" type="button">click to reveal the flag</button><code class="spoiler-flag">RAIJIN{p4p3r_tr41l_n3v3r_burn5_ev3ry_r3v1s10n_21c91b0e}</code></div>
+<h2><svg class="bolt" viewBox="0 0 24 48" aria-hidden="true"><path d="M15 1 L4 26 h9 l-4 21 L21 20 h-9 l4 -19 z" fill="#a8501d"/></svg><span>Lessons Learned</span></h2>
+<ul><li>A PDF that shows one page can still be three files. Counting <code>%%EOF</code> markers and reading the <code>/Prev</code> chain in the trailer is the first move on any document that feels too simple.</li><li>Truncating at the first <code>%%EOF</code> rebuilds the original revision as a valid PDF, and that is the cheapest way to recover removed content.</li><li>ToUnicode is a claim about what the codes mean, not the truth. The Differences array and the embedded font program describe the actual painted glyphs.</li><li>Optional content groups hide text from every viewer, not only from the text extractor. The layer list in <code>/OCProperties</code> says which layers exist and what their default state is.</li><li>Extraction is never one operation. This file needed three different parsers, and any one of them on its own returned nothing useful.</li></ul>
+<h2><svg class="bolt" viewBox="0 0 24 48" aria-hidden="true"><path d="M15 1 L4 26 h9 l-4 21 L21 20 h-9 l4 -19 z" fill="#a8501d"/></svg><span>References</span></h2>
+<ul><li>The PDF specification, ISO 32000, on incremental updates, the <code>/Prev</code> trailer entry and optional content groups</li><li><code>qpdf</code> for the xref chain and object inspection, <code>https://qpdf.readthedocs.io/</code></li><li><code>pikepdf</code> for reading objects and content streams, <code>https://pikepdf.readthedocs.io/</code></li><li><code>fontTools</code> for the embedded font program and the reverse glyph to character mapping, <code>https://fonttools.readthedocs.io/</code></li><li><code>pdftotext</code> and <code>pdfinfo</code> from poppler for the baseline extraction</li></ul>
+<hr>
+<p>THUNDER. LIGHTNING. FURY.</p></article>
+  <div class="pager"><a href="oracle-cascade.html"><span>previous</span>Oracle Cascade</a><a href="raijins-drumbeat.html" style="text-align:right"><span>next</span>Raijin&#x27;s Drumbeat</a></div>
+  <p class="closing"><svg class="boltmark" viewBox="0 0 24 48" aria-hidden="true">
+    <path d="M15 1 L4 26 h9 l-4 21 L21 20 h-9 l4 -19 z"/></svg>Thunder. Lightning. Fury.</p>
+</div>
+<script>
+(function(){
+  var reveal=function(el){el.classList.add('revealed')};
+  document.querySelectorAll('.spoiler-btn').forEach(function(b){
+    b.addEventListener('click',function(){reveal(b.parentElement)});
+  });
+  document.querySelectorAll('.spoiler-inline').forEach(function(s){
+    s.addEventListener('click',function(){reveal(s)});
+  });
+  document.querySelectorAll('.shot-cover').forEach(function(b){
+    b.addEventListener('click',function(){b.parentElement.classList.add('revealed')});
+  });
+})();
+</script>
+
+</body>
+</html>

