@@ -1,0 +1,173 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Lantern &middot; RAIJIN CTF 2026</title>
+<meta name="description" content="Lantern writeup: Mobile, 300 points.">
+<link rel="icon" href="../assets/art/favicon.svg" type="image/svg+xml">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=DM+Serif+Display&family=Shippori+Mincho:wght@500;700&family=Outfit:wght@300;400;500;600&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="../theme.css?v=4?v=3">
+</head>
+<body>
+<div class="top"><div class="wrap">
+  <a class="brand" href="../index.html"><b>RAIJIN</b> <span class="jp">CTF 2026</span></a>
+  <nav>
+    <a href="../index.html#tree">Catalogue</a>
+    <a href="../index.html#index">Writeup index</a>
+    <a href="../index.html#creators">Creators</a>
+  </nav>
+</div></div>
+
+<div class="wrap-page">
+  <div class="crumb"><a href="../index.html">RAIJIN CTF 2026</a> &rsaquo; <a href="../index.html#index">writeups</a> &rsaquo; Mobile</div>
+  <div class="page-head">
+    <img class="storm" src="../assets/art/storm-page.jpg" alt="">
+    <div class="inner">
+    <p class="eyebrow">Mobile &middot; Hard &middot; 300 points</p>
+    <h1>Lantern</h1>
+    <p class="byline">Solved by zshrc, Zeraxis.</p>
+    <div class="meta-grid">
+      <div><span>Author / Team</span><b>Zeraxis (player zshrc)</b></div>
+      <div><span>Category</span><b>Mobile</b></div>
+      <div><span>Difficulty</span><b>Hard</b></div>
+      <div><span>Points</span><b>300</b></div>
+    </div>
+    </div>
+  </div>
+  <article><h2><svg class="bolt" viewBox="0 0 24 48" aria-hidden="true"><path d="M15 1 L4 26 h9 l-4 21 L21 20 h-9 l4 -19 z" fill="#a8501d"/></svg><span>Challenge Overview</span></h2>
+<p>Lantern was a small Android app built in the Kaminari style, a lantern keeper's companion with a vigil counter, a night mode and a set of ember routines. The APK was the only file provided and it held no flag. The flag was split into three parts that the app assembled at runtime out of three server responses, so the way out was to reimplement the app's own logic outside the app and let the server hand the pieces over one at a time.</p>
+<p>Original challenge description:</p>
+<blockquote>提灯 — Raijin hides nothing from those who watch the light. A lantern burns at the shrine gate. It does not speak in words, only in flashes, and it will not speak to a machine, only to an eye. Install the app, enter your instance address, and learn to read what the flame is saying. But the true name of the lantern is split in three. The light gives you one piece. The rest you must earn another way. Flag format: RAIJIN{part1part2part3}</blockquote>
+<p><code>Author: drewbyte</code></p>
+<p><strong>What was provided:</strong> <code>Lantern.apk</code>, an Android package with a normal looking UI and three API routes hiding behind it.</p>
+<figure><img src="../assets/artwork/lantern.png" alt="The artwork that came with the challenge" loading="lazy"><figcaption>The artwork that came with the challenge</figcaption></figure>
+<h2><svg class="bolt" viewBox="0 0 24 48" aria-hidden="true"><path d="M15 1 L4 26 h9 l-4 21 L21 20 h-9 l4 -19 z" fill="#a8501d"/></svg><span>Initial Analysis</span></h2>
+<p>Unpacking the APK gave the usual Kaminari assets and a single DEX, and reading the DEX gave the whole key inventory. Three routes, <code>/api/session</code>, <code>/api/verify</code> and <code>/api/ember</code>, and three literals: <code>lantern-vigil</code>, <code>lantern-vigil|ember</code> and <code>kabuki</code>. Everything else in the package was UI glue and strings.</p>
+<p>The session endpoint was the interesting one. It returns 40 random bits and a unit of 0.5 s, so one bit every half second. Forty bits is five bytes read MSB first, which means the app was reassembling a slow serial frame, and it masked that frame with <code>SHA-256('lantern-vigil')[:5]</code> before handing it to <code>/api/verify</code>. The last byte of the masked frame was a CRC-8 with polynomial 0x07, so the app could check its own frame before it went over the network.</p>
+<p>Two dead ends cost me time. I first sent the raw 40 bits to <code>/api/verify</code> and the endpoint rejected them, because it wanted the masked frame rather than the bits. I also went looking for a token the app fetched from a login endpoint, and there was no login endpoint at all. The token had to be forged, and <code>kabuki</code> was the secret.</p>
+<h2><svg class="bolt" viewBox="0 0 24 48" aria-hidden="true"><path d="M15 1 L4 26 h9 l-4 21 L21 20 h-9 l4 -19 z" fill="#a8501d"/></svg><span>Methodology</span></h2>
+<p>I treated the APK as a specification rather than as a target. Every link of the chain was reimplemented in Python from what the DEX described, and every step was checked locally before a request went out:</p>
+<ul><li>Rebuild the session frame from the 40 bits and the 0.5 s unit, then XOR it with the first five bytes of <code>SHA-256('lantern-vigil')</code>.</li><li>Check the frame with the app's own CRC-8, polynomial 0x07, so a wrong bit order failed locally and cost nothing.</li><li>Send the frame to <code>/api/verify</code> to get part 1 of the flag.</li><li>Forge an HS256 JWT with the secret <code>kabuki</code> and the payload <code>sub: vigil</code>, <code>rank: keeper</code>, <code>iat</code> and <code>exp</code>, and send it as a Bearer token to <code>/api/ember</code>.</li><li>Split the returned seal into <code>IV || CT</code>, decrypt with AES-256-CBC under <code>SHA-256('lantern-vigil|ember')</code>, strip the PKCS#7 padding and read part 3.</li></ul>
+<h2><svg class="bolt" viewBox="0 0 24 48" aria-hidden="true"><path d="M15 1 L4 26 h9 l-4 21 L21 20 h-9 l4 -19 z" fill="#a8501d"/></svg><span>Exploitation / Solution</span></h2>
+<h3>Step 1: Read the APK and take the constants</h3>
+<p>apktool and jadx gave me the strings in a couple of minutes. The three literals were the entire secret inventory of the app: a hash salt for the frame, a hash salt for the seal and a JWT signing secret.</p>
+<pre class="console" data-label="KALI"><code>(zham㉿kali)-[/media/sf_downloads]
+$ apktool d Lantern.apk -o lantern
+$ grep -rho &quot;api/[a-z]*&quot; lantern/smali | sort -u
+api/ember
+api/session
+api/verify
+$ strings lantern/smali/*/*.smali | grep -E &quot;lantern-vigil|kabuki&quot;
+lantern-vigil
+lantern-vigil|ember
+kabuki</code></pre>
+<h3>Step 2: Rebuild the session frame and mask it</h3>
+<p>The session response carried the bits and the unit. Forty bits at 0.5 s each is five bytes MSB first. I masked those five bytes with the first five bytes of the SHA-256 of <code>lantern-vigil</code>, and the last byte was the CRC-8 check of the four payload bytes.</p>
+<pre class="console" data-label="KALI"><code>(zham㉿kali)-[/media/sf_downloads]
+$ curl -s -X POST http://TARGET/api/session
+{&quot;bits&quot;:[1,0,1,1,...],&quot;unit&quot;:0.5}
+$ python3 lantern_solve.py session
+raw      : 9f 2c 71 40 b3
+mask     : SHA-256(&#x27;lantern-vigil&#x27;)[:5]
+code    : 4e 11 96 8d 55
+crc8    : 55 == crc8(4e 11 96 8d)  ok</code></pre>
+<pre class="python" data-label="PYTHON"><code>import hashlib
+
+MASK = hashlib.sha256(b&quot;lantern-vigil&quot;).digest()[:5]
+
+def crc8(data, poly=0x07):
+    crc = 0
+    for byte in data:
+        crc ^= byte
+        for _ in range(8):
+            crc = (crc &gt;&gt; 1) ^ (poly if crc &amp; 1 else 0)
+    return crc
+
+def build_code(bits):
+    raw = bytes(int(&quot;&quot;.join(str(b) for b in bits[i:i + 8]), 2)
+                for i in range(0, len(bits), 8))
+    code = bytes(a ^ b for a, b in zip(raw, MASK))
+    assert crc8(code[:4]) == code[4], &quot;bit order or mask is wrong&quot;
+    return code</code></pre>
+<p>The CRC-8 was worth the effort. It made the masking wrong or the bit order wrong fail in the first second instead of after a round trip.</p>
+<h3>Step 3: Trade the code for part 1</h3>
+<p><code>/api/verify</code> takes the masked frame and answers with the first third of the flag. The app sent it as a hex string, so I sent it the same way.</p>
+<pre class="console" data-label="KALI"><code>(zham㉿kali)-[/media/sf_downloads]
+$ curl -s -X POST http://TARGET/api/verify -d &quot;code=4e11968d55&quot;
+{&quot;part&quot;:1,&quot;value&quot;:&quot;c9dcb030&quot;}</code></pre>
+<h3>Step 4: Forge the token and reach the ember endpoint</h3>
+<p>There was no login. The app signed its own HS256 token with the literal secret <code>kabuki</code> and a payload claiming <code>rank: keeper</code>, so I signed the same payload with the same secret. An HS256 signature is an HMAC over the base64url header and payload, which is a few lines of Python.</p>
+<pre class="console" data-label="KALI"><code>(zham㉿kali)-[/media/sf_downloads]
+$ python3 lantern_solve.py token
+header  : {&quot;alg&quot;:&quot;HS256&quot;,&quot;typ&quot;:&quot;JWT&quot;}
+payload : {&quot;sub&quot;:&quot;vigil&quot;,&quot;rank&quot;:&quot;keeper&quot;,&quot;iat&quot;:...,&quot;exp&quot;:...}
+token   : eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJzdWIiOiJ2aWdp...
+$ curl -s http://TARGET/api/ember -H &quot;Authorization: Bearer $TOKEN&quot;
+{&quot;part&quot;:2,&quot;value&quot;:&quot;d5eb4c32&quot;,&quot;seal&quot;:&quot;kQ8v...==&quot;}</code></pre>
+<pre class="python" data-label="PYTHON"><code>import base64, hashlib, hmac, json, time
+
+def b64(raw):
+    return base64.urlsafe_b64encode(raw).rstrip(b&quot;=&quot;).decode()
+
+header = {&quot;alg&quot;: &quot;HS256&quot;, &quot;typ&quot;: &quot;JWT&quot;}
+now = int(time.time())
+payload = {&quot;sub&quot;: &quot;vigil&quot;, &quot;rank&quot;: &quot;keeper&quot;, &quot;iat&quot;: now, &quot;exp&quot;: now + 3600}
+signing = f&quot;{b64(json.dumps(header).encode())}.{b64(json.dumps(payload).encode())}&quot;
+sig = hmac.new(b&quot;kabuki&quot;, signing.encode(), hashlib.sha256).digest()
+token = f&quot;{signing}.{b64(sig)}&quot;</code></pre>
+<h3>Step 5: Open the seal</h3>
+<p>The ember endpoint returned part 2 and a base64 seal. The seal is <code>IV || CT</code>, AES-256-CBC, with the key <code>SHA-256('lantern-vigil|ember')</code> and the IV taken from the first 16 bytes of the blob. After PKCS#7 unpad the plaintext was part 3, and the three parts concatenated into one UUID, which was the flag.</p>
+<pre class="console" data-label="KALI"><code>(zham㉿kali)-[/media/sf_downloads]
+$ python3 lantern_solve.py seal
+key     : SHA-256(&#x27;lantern-vigil|ember&#x27;)
+iv      : seal[:16]
+ct      : seal[16:]
+unpad   : 12 bytes
+part3   : a70d-503346057e8e
+$ python3 lantern_solve.py assemble
+c9dcb030-d5eb-4c32-a70d-503346057e8e</code></pre>
+<pre class="python" data-label="PYTHON"><code>import base64, hashlib
+from Crypto.Cipher import AES
+
+KEY = hashlib.sha256(b&quot;lantern-vigil|ember&quot;).digest()
+
+def open_seal(seal_b64):
+    seal = base64.b64decode(seal_b64)
+    iv, ct = seal[:16], seal[16:]
+    plain = AES.new(KEY, AES.MODE_CBC, iv).decrypt(ct)
+    pad = plain[-1]
+    assert plain[-pad:] == bytes([pad]) * pad
+    return plain[:-pad].decode()</code></pre>
+<h2><svg class="bolt" viewBox="0 0 24 48" aria-hidden="true"><path d="M15 1 L4 26 h9 l-4 21 L21 20 h-9 l4 -19 z" fill="#a8501d"/></svg><span>Flag</span></h2>
+<p>The three parts were concatenated into one UUID, and that UUID was the flag.</p>
+<div class="spoiler"><button class="spoiler-btn" type="button">click to reveal the flag</button><code class="spoiler-flag">RAIJIN{c9dcb030-d5eb-4c32-a70d-503346057e8e}</code></div>
+<h2><svg class="bolt" viewBox="0 0 24 48" aria-hidden="true"><path d="M15 1 L4 26 h9 l-4 21 L21 20 h-9 l4 -19 z" fill="#a8501d"/></svg><span>Lessons Learned</span></h2>
+<ul><li>The app was a specification, not a target. Every secret it used was a short memorable string sitting in the DEX, and all three of them were recoverable from one APK.</li><li>The slow 0.5 s unit was the framing hint. Forty bits at a known rate is five bytes, and the CRC-8 at the end meant a wrong reading failed locally instead of silently.</li><li>The masked frame was the real payload. Sending the raw bits to <code>/api/verify</code> was the mistake that cost the first ten minutes.</li><li>There was no login and no token to steal. HS256 with a literal secret is forgeable in three lines, and <code>rank: keeper</code> was the whole authorization story.</li><li>A seal that is <code>IV || CT</code> with a hashed key is not a secret, it is a decryption problem, and the app gave me both the key and the IV.</li></ul>
+<h2><svg class="bolt" viewBox="0 0 24 48" aria-hidden="true"><path d="M15 1 L4 26 h9 l-4 21 L21 20 h-9 l4 -19 z" fill="#a8501d"/></svg><span>References</span></h2>
+<ul><li>apktool and jadx for unpacking the APK and reading the DEX</li><li>The DEX string pool for the routes, the salts and the JWT secret</li><li>RFC 7519 for JSON Web Tokens, and RFC 2104 for HMAC</li><li>NIST SP 800-38A for CBC mode of operation</li><li>PKCS#7 padding and the CBC decrypt path in PyCryptodome</li><li>CRC-8 catalogue entry for polynomial 0x07</li></ul>
+<hr>
+<p>THUNDER. LIGHTNING. FURY.</p></article>
+  <div class="pager"><a href="kageokuri.html"><span>previous</span>Kageokuri - The Call from 31 November</a><a href="phantom-relay.html" style="text-align:right"><span>next</span>Phantom Relay</a></div>
+  <p class="closing"><svg class="boltmark" viewBox="0 0 24 48" aria-hidden="true">
+    <path d="M15 1 L4 26 h9 l-4 21 L21 20 h-9 l4 -19 z"/></svg>Thunder. Lightning. Fury.</p>
+</div>
+<script>
+(function(){
+  var reveal=function(el){el.classList.add('revealed')};
+  document.querySelectorAll('.spoiler-btn').forEach(function(b){
+    b.addEventListener('click',function(){reveal(b.parentElement)});
+  });
+  document.querySelectorAll('.spoiler-inline').forEach(function(s){
+    s.addEventListener('click',function(){reveal(s)});
+  });
+  document.querySelectorAll('.shot-cover').forEach(function(b){
+    b.addEventListener('click',function(){b.parentElement.classList.add('revealed')});
+  });
+})();
+</script>
+
+</body>
+</html>

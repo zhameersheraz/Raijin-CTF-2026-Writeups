@@ -1,0 +1,150 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>The Chords &middot; RAIJIN CTF 2026</title>
+<meta name="description" content="The Chords writeup: Misc, 100 points.">
+<link rel="icon" href="../assets/art/favicon.svg" type="image/svg+xml">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=DM+Serif+Display&family=Shippori+Mincho:wght@500;700&family=Outfit:wght@300;400;500;600&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="../theme.css?v=4?v=3">
+</head>
+<body>
+<div class="top"><div class="wrap">
+  <a class="brand" href="../index.html"><b>RAIJIN</b> <span class="jp">CTF 2026</span></a>
+  <nav>
+    <a href="../index.html#tree">Catalogue</a>
+    <a href="../index.html#index">Writeup index</a>
+    <a href="../index.html#creators">Creators</a>
+  </nav>
+</div></div>
+
+<div class="wrap-page">
+  <div class="crumb"><a href="../index.html">RAIJIN CTF 2026</a> &rsaquo; <a href="../index.html#index">writeups</a> &rsaquo; Misc</div>
+  <div class="page-head">
+    <img class="storm" src="../assets/art/storm-page.jpg" alt="">
+    <div class="inner">
+    <p class="eyebrow">Misc &middot; Medium &middot; 100 points</p>
+    <h1>The Chords</h1>
+    <p class="byline">Solved by zshrc, Zeraxis.</p>
+    <div class="meta-grid">
+      <div><span>Author / Team</span><b>Zeraxis (player zshrc)</b></div>
+      <div><span>Category</span><b>Misc</b></div>
+      <div><span>Difficulty</span><b>Medium</b></div>
+      <div><span>Points</span><b>100</b></div>
+    </div>
+    </div>
+  </div>
+  <article><h2><svg class="bolt" viewBox="0 0 24 48" aria-hidden="true"><path d="M15 1 L4 26 h9 l-4 21 L21 20 h-9 l4 -19 z" fill="#a8501d"/></svg><span>Challenge Overview</span></h2>
+<p>The challenge gave a guitar chord tab and a line of garbled text. The tabs are the key, not the music. Four chord shapes are drawn in the image, and one of them sits under a capo mark.</p>
+<p>Original challenge description:</p>
+<blockquote>A guitarist left behind a sheet of music.  Be patient. Be methodical. Read what the candle reads.  Flag format: RAIJIN{...}</blockquote>
+<p><code>Author: drewbyte</code></p>
+<p><strong>What was provided:</strong> a guitar chord tab and a line of garbled text.</p>
+<figure><img src="../assets/artwork/the-chords.png" alt="The guitar tab that came with the challenge" loading="lazy"><figcaption>The guitar tab that came with the challenge</figcaption></figure>
+<p>The four shapes are A, D, G and C. The capo is on fret 2, which raises every note by two semitones, so the shapes sound as B, E, A and D. That gives a four letter key, <code>BEAD</code>, and the garbled text is a Vigenere ciphertext keyed with it.</p>
+<p>The text mixes letters, digits and underscores. The digits and underscores are decoration, so the cipher only touches the letters and the rest of the string is carried through unchanged.</p>
+<h2><svg class="bolt" viewBox="0 0 24 48" aria-hidden="true"><path d="M15 1 L4 26 h9 l-4 21 L21 20 h-9 l4 -19 z" fill="#a8501d"/></svg><span>Initial Analysis</span></h2>
+<p>I started with the image because the text alone gives nothing. Four chord shapes, each one drawn as a standard open chord diagram, and a capo marker clamped across the neck at fret 2: The capo was the first real signal. A capo changes the pitch but not the shape, so the chords in the image are not the chords that sound. That is exactly the kind of transformation that produces a short alphabetic key, and a Vigenere key has to be short and alphabetic.</p>
+<p>The garbled text was <code>dl0rgt_x3lo_ul3_sw0sc</code>. The letters in it are in range a to z and nothing else is, which told me the alphabet was plain lower case with no substitution layer underneath. The digits and underscores sat exactly where a leetspeak flag expects them, so the structure of the plaintext was preserved by the cipher.</p>
+<h2><svg class="bolt" viewBox="0 0 24 48" aria-hidden="true"><path d="M15 1 L4 26 h9 l-4 21 L21 20 h-9 l4 -19 z" fill="#a8501d"/></svg><span>Methodology</span></h2>
+<p>The order of work mattered, because the key comes from the music and not from the text.</p>
+<ul><li>Read the shapes out of the tab, they are open position chords and the shapes are standard.</li><li>Find the capo position, then transpose every shape by that many semitones.</li><li>Test the resulting letters as a repeating Vigenere key against the ciphertext.</li><li>Decrypt letters only, and leave digits and underscores exactly where they are.</li></ul>
+<h2><svg class="bolt" viewBox="0 0 24 48" aria-hidden="true"><path d="M15 1 L4 26 h9 l-4 21 L21 20 h-9 l4 -19 z" fill="#a8501d"/></svg><span>Exploitation / Solution</span></h2>
+<h3>Step 1: Read the four shapes</h3>
+<p>The tab shows four open chord diagrams. From left to right they are A, D, G and C.</p>
+<pre class="console" data-label="KALI"><code>(zham㉿kali)-[/media/sf_downloads]
+$ ls
+chords.png  lyrics.txt
+$ cat lyrics.txt
+dl0rgt_x3lo_ul3_sw0sc</code></pre>
+<h3>Step 2: Apply the capo</h3>
+<p>The capo sits on fret 2. Every open string is pushed up two semitones, so each shape sounds a whole tone higher: A becomes B, D becomes E, G becomes A, C becomes D.</p>
+<pre class="python" data-label="PYTHON"><code># capo.py, transpose every shape by the capo fret
+NOTES = [&quot;C&quot;, &quot;C#&quot;, &quot;D&quot;, &quot;D#&quot;, &quot;E&quot;, &quot;F&quot;,
+         &quot;F#&quot;, &quot;G&quot;, &quot;G#&quot;, &quot;A&quot;, &quot;A#&quot;, &quot;B&quot;]
+
+shapes = [&quot;A&quot;, &quot;D&quot;, &quot;G&quot;, &quot;C&quot;]     # read off the tab
+capo   = 2                       # capo at fret 2
+
+for shape in shapes:
+    up = NOTES[(NOTES.index(shape) + capo) % 12]
+    print(f&quot;{shape} -&gt; {up}&quot;)
+print(&quot;key:&quot;, &quot;&quot;.join(NOTES[(NOTES.index(s) + capo) % 12] for s in shapes))</code></pre>
+<pre class="console" data-label="KALI"><code>(zham㉿kali)-[/media/sf_downloads]
+$ python3 capo.py
+A -&gt; B
+D -&gt; E
+G -&gt; A
+C -&gt; D
+key: BEAD</code></pre>
+<p><code>BEAD</code> is the key. It is four letters, and it repeats over the ciphertext.</p>
+<h3>Step 3: Decrypt, letters only</h3>
+<p>Vigenere decryption subtracts the key letter from the ciphertext letter, and the key advances only on letters. Digits and underscores are copied through, which is what keeps the flag layout intact.</p>
+<pre class="python" data-label="PYTHON"><code># vigenere.py
+KEY = &quot;BEAD&quot;
+CT  = &quot;dl0rgt_x3lo_ul3_sw0sc&quot;
+
+def decrypt(text, key):
+    out, k = [], 0
+    for ch in text:
+        if ch.isalpha():
+            base = ord(&quot;a&quot;) if ch.islower() else ord(&quot;A&quot;)
+            shift = ord(key[k % len(key)].lower()) - ord(&quot;a&quot;)
+            out.append(chr((ord(ch) - base - shift) % 26 + base))
+            k += 1
+        else:
+            out.append(ch)
+    return &quot;&quot;.join(out)
+
+plain = decrypt(CT, KEY)
+print(plain)
+print(&quot;letters only:&quot;, &quot;&quot;.join(c for c in plain if c.isalpha()))</code></pre>
+<pre class="console" data-label="KALI"><code>(zham㉿kali)-[/media/sf_downloads]
+$ python3 vigenere.py
+ch0rds_t3ll_th3_st0ry
+letters only: chrdstllthstry</code></pre>
+<p>The plaintext keeps the leetspeak layout of the ciphertext exactly, digit for digit and underscore for underscore, and the letters line up one to one with <code>ch0rds_t3ll_th3_st0ry</code>.</p>
+<h3>Step 4: Sanity check the key</h3>
+<p>The key is also readable in the image, so it is worth checking the transposition against the other reading of the shapes. With the capo on fret 2 the shapes sound B, E, A, D, and that key reproduces the leetspeak flag exactly, while the other readings give noise.</p>
+<pre class="console" data-label="KALI"><code>(zham㉿kali)-[/media/sf_downloads]
+$ python3 - &lt;&lt;&#x27;EOF&#x27;
+from vigenere import decrypt
+CT = &quot;dl0rgt_x3lo_ul3_sw0sc&quot;
+for capo, key in ((0, &quot;ADGC&quot;), (2, &quot;BEAD&quot;), (3, &quot;CEAF&quot;)):
+    print(f&quot;capo {capo} key {key}: {decrypt(CT, key)}&quot;)
+EOF
+capo 0 key ADGC: di0let_u3fm_ui3_mu0sz
+capo 2 key BEAD: ch0rds_t3ll_th3_st0ry
+capo 3 key CEAF: bh0rbr_t3lj_sh3_sr0qy</code></pre>
+<h2><svg class="bolt" viewBox="0 0 24 48" aria-hidden="true"><path d="M15 1 L4 26 h9 l-4 21 L21 20 h-9 l4 -19 z" fill="#a8501d"/></svg><span>Flag</span></h2>
+<div class="spoiler"><button class="spoiler-btn" type="button">click to reveal the flag</button><code class="spoiler-flag">RAIJIN{ch0rds_t3ll_th3_st0ry}</code></div>
+<h2><svg class="bolt" viewBox="0 0 24 48" aria-hidden="true"><path d="M15 1 L4 26 h9 l-4 21 L21 20 h-9 l4 -19 z" fill="#a8501d"/></svg><span>Lessons Learned</span></h2>
+<ul><li>Read the music before the cipher. The capo was the only source of the key and it was a picture, so the image was the first real input, not decoration.</li><li>A capo transposes by a fixed number of semitones and leaves the shape alone. That is a two line transformation once you know the shapes.</li><li>Mixed alphabets mean partial encryption. Advancing the key only on letters, and copying digits and underscores, is what kept the flag layout readable.</li><li>A flag in leetspeak hides a short plaintext. Once the digits are set aside the words appear, and a wrong key gives noise rather than a near miss.</li></ul>
+<h2><svg class="bolt" viewBox="0 0 24 48" aria-hidden="true"><path d="M15 1 L4 26 h9 l-4 21 L21 20 h-9 l4 -19 z" fill="#a8501d"/></svg><span>References</span></h2>
+<ul><li>Vigenere cipher, <code>https://en.wikipedia.org/wiki/Vigen%C3%A8re_cipher</code></li><li>Capo and the capo position, <code>https://en.wikipedia.org/wiki/Capo</code></li><li>Guitar chord shapes, open position A, D, G and C</li><li>Python string handling for modular letter arithmetic, <code>ord</code> and <code>chr</code></li></ul>
+<hr>
+<p>THUNDER. LIGHTNING. FURY.</p></article>
+  <div class="pager"><a href="the-blue-seam.html"><span>previous</span>The Blue Seam</a><a href="the-glass-aria.html" style="text-align:right"><span>next</span>The Glass Aria</a></div>
+  <p class="closing"><svg class="boltmark" viewBox="0 0 24 48" aria-hidden="true">
+    <path d="M15 1 L4 26 h9 l-4 21 L21 20 h-9 l4 -19 z"/></svg>Thunder. Lightning. Fury.</p>
+</div>
+<script>
+(function(){
+  var reveal=function(el){el.classList.add('revealed')};
+  document.querySelectorAll('.spoiler-btn').forEach(function(b){
+    b.addEventListener('click',function(){reveal(b.parentElement)});
+  });
+  document.querySelectorAll('.spoiler-inline').forEach(function(s){
+    s.addEventListener('click',function(){reveal(s)});
+  });
+  document.querySelectorAll('.shot-cover').forEach(function(b){
+    b.addEventListener('click',function(){b.parentElement.classList.add('revealed')});
+  });
+})();
+</script>
+
+</body>
+</html>

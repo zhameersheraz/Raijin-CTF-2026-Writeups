@@ -1,0 +1,166 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Oracle Cascade &middot; RAIJIN CTF 2026</title>
+<meta name="description" content="Oracle Cascade writeup: Crypto, 100 points.">
+<link rel="icon" href="../assets/art/favicon.svg" type="image/svg+xml">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=DM+Serif+Display&family=Shippori+Mincho:wght@500;700&family=Outfit:wght@300;400;500;600&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="../theme.css?v=4?v=3">
+</head>
+<body>
+<div class="top"><div class="wrap">
+  <a class="brand" href="../index.html"><b>RAIJIN</b> <span class="jp">CTF 2026</span></a>
+  <nav>
+    <a href="../index.html#tree">Catalogue</a>
+    <a href="../index.html#index">Writeup index</a>
+    <a href="../index.html#creators">Creators</a>
+  </nav>
+</div></div>
+
+<div class="wrap-page">
+  <div class="crumb"><a href="../index.html">RAIJIN CTF 2026</a> &rsaquo; <a href="../index.html#index">writeups</a> &rsaquo; Crypto</div>
+  <div class="page-head">
+    <img class="storm" src="../assets/art/storm-page.jpg" alt="">
+    <div class="inner">
+    <p class="eyebrow">Crypto &middot; Medium &middot; 100 points</p>
+    <h1>Oracle Cascade</h1>
+    <p class="byline">Solved by zshrc, Zeraxis.</p>
+    <div class="meta-grid">
+      <div><span>Author / Team</span><b>Zeraxis (player zshrc)</b></div>
+      <div><span>Category</span><b>Crypto</b></div>
+      <div><span>Difficulty</span><b>Medium</b></div>
+      <div><span>Points</span><b>100</b></div>
+    </div>
+    </div>
+  </div>
+  <article><h2><svg class="bolt" viewBox="0 0 24 48" aria-hidden="true"><path d="M15 1 L4 26 h9 l-4 21 L21 20 h-9 l4 -19 z" fill="#a8501d"/></svg><span>Challenge Overview</span></h2>
+<p>Oracle Cascade was a two layer AES-128-CBC puzzle. The service exposed a decrypt primitive that leaked padding validity and an encrypt primitive that let me build ciphertexts of my own choosing, and the flag was hidden behind both CBC layers at once. The outer layer wrapped everything and could be peeled off with a padding oracle, and the inner layer used a key that was carried inside the outer plaintext. The whole trick was that the outer decryptor ignored the IV I sent and used one of its own, which broke the first block of the standard oracle attack and needed a different approach.</p>
+<p>Original challenge description:</p>
+<blockquote>We found a strange cryptographic service that claims to protect sensitive data with a "two-layer cascade". The service is intentionally sparse with documentation. You get a few ciphertexts and a very limited set of operations. Figure out how the layers are connected and recover something</blockquote>
+<p><code>Author: kuroshiro</code></p>
+<p><strong>What was provided:</strong> the cryptographic service, a few ciphertexts and a very limited set of operations.</p>
+<h2><svg class="bolt" viewBox="0 0 24 48" aria-hidden="true"><path d="M15 1 L4 26 h9 l-4 21 L21 20 h-9 l4 -19 z" fill="#a8501d"/></svg><span>Initial Analysis</span></h2>
+<p>The service gave me two things and told me they were both real: a decrypt primitive that answers whether the padding was valid, and an encrypt primitive that encrypts a plaintext I choose. That is a classic padding oracle setup for CBC.</p>
+<p>The first thing I checked was whether the decrypt primitive was a straight CBC decryption. It was not. The server ignored the IV in the request and chained with its own IV instead, so the first plaintext block came out wrong no matter what I sent as the IV. Every later block behaved normally, because there the chaining value is the previous ciphertext block and the server has no IV to substitute.</p>
+<p>The second thing I checked was the shape of the payload. The outer plaintext was not random, it had a magic value <code>OC_SEED2</code>, a two byte marker <code>02 01</code>, and then a 16 byte seed sitting at outer plaintext offset 10. The magic and the marker confirmed the format, and the offset told me the seed was the inner key.</p>
+<h2><svg class="bolt" viewBox="0 0 24 48" aria-hidden="true"><path d="M15 1 L4 26 h9 l-4 21 L21 20 h-9 l4 -19 z" fill="#a8501d"/></svg><span>Methodology</span></h2>
+<p>The plan was a byte at a time padding oracle on the outer layer, one layer at a time.</p>
+<ol><li>Recover the outer plaintext blocks after the first with the classic padding oracle: for each byte from the end of a block, find the value that produces valid padding.</li><li>Recover the first outer block with a two block probe, because the server ignores the IV and the normal trick cannot see that block.</li><li>Parse the recovered outer plaintext, pull the 16 byte seed at offset 10, and use it as the inner AES-128 key.</li><li>AES-CBC decrypt the inner ciphertext with that seed and the inner IV carried in the outer plaintext.</li></ol>
+<p>The encrypt primitive was useful for producing well formed candidate blocks for the probes, and it confirmed that the service used standard PKCS#7 padding, which is what made the oracle possible at all.</p>
+<h2><svg class="bolt" viewBox="0 0 24 48" aria-hidden="true"><path d="M15 1 L4 26 h9 l-4 21 L21 20 h-9 l4 -19 z" fill="#a8501d"/></svg><span>Exploitation / Solution</span></h2>
+<h3>Step 1: Confirm the padding oracle</h3>
+<p>The decrypt primitive told me whether the last block decrypted to valid PKCS#7 padding. That is all a padding oracle needs. A valid answer means the byte at that position was the padding length, so I could walk a block from the last byte to the first and recover the decryption of the block one byte at a time.</p>
+<pre class="console" data-label="KALI"><code>(zham㉿kali)-[/media/sf_downloads]
+$ python3 oracle_probe.py
+[+] decrypt primitive leaks padding validity
+[+] server ignores the IV in the request and chains with its own
+[+] blocks after the first decrypt normally
+[+] encrypt primitive confirmed, standard PKCS#7</code></pre>
+<h3>Step 2: The classic byte at a time recovery</h3>
+<p>For a target ciphertext block I varied the preceding block and watched for the padding to become valid. The bytes I had already recovered are pinned down with the standard xor trick, so only one byte moves per request. That gives the decryption of the target block, and the real plaintext is that xor the genuine preceding ciphertext block.</p>
+<pre class="python" data-label="PYTHON"><code>import requests
+
+URL = &quot;http://TARGET/api/decrypt&quot;
+
+def valid(ct_hex):
+    r = requests.post(URL, json={&quot;ct&quot;: ct_hex}, timeout=10)
+    return &quot;valid&quot; in r.text.lower()
+
+def recover(target):
+    # returns D_K(target); mod is the block I put in front of the target
+    inter = bytearray(16)          # D_K(target), filled from the right
+    for i in range(15, -1, -1):
+        pad = 16 - i
+        for c in range(256):
+            inter[i] = c
+            mod = bytearray(16)
+            for j in range(i + 1, 16):
+                mod[j] = inter[j] ^ pad
+            mod[i] = inter[i] ^ pad
+            if valid((bytes(mod) + target).hex()):
+                break
+        else:
+            raise RuntimeError(&quot;no byte found&quot;)
+    return bytes(inter)
+
+# plaintext block = D_K(target) xor the genuine preceding ciphertext block
+plain = bytes(a ^ b for a, b in zip(recover(target), prev))</code></pre>
+<p>With that in hand I recovered the outer blocks after the first and got the tail of the outer plaintext, which is where the inner material lives.</p>
+<pre class="console" data-label="KALI"><code>(zham㉿kali)-[/media/sf_downloads]
+$ python3 oracle_outer.py
+[+] outer blocks after the first recovered
+[+] outer plaintext tail contains the inner IV and the inner ciphertext</code></pre>
+<h3>Step 3: The first block needs a different probe</h3>
+<p>The first outer block was special because the server ignored my IV. The normal oracle sends a single block and reads the padding of its decryption xor the IV, but here the server chains with its own IV, so the bytes I control in the IV position never reach the plaintext and I cannot steer that block into a valid padding.</p>
+<p>The workaround was to move the block I cared about to the end. I sent a two block ciphertext, a throwaway block <code>B</code> first and my target block <code>C0</code> last. The last block is decrypted as <code>D_K(C0) xor B</code>, and <code>B</code> is entirely mine, so by varying it I learn <code>D_K(C0)</code> from the oracle exactly as in the normal case. Once I have that, the genuine first plaintext block is <code>D_K(C0) xor IV</code>, with the real IV that came with the ciphertext.</p>
+<pre class="python" data-label="PYTHON"><code>def recover_first(target, iv):
+    # recover() sends mod || target, so mod plays the role of the throwaway B
+    inter = recover(target)
+    # the server ignored our IV, so the genuine first block uses the real one
+    return bytes(a ^ b for a, b in zip(inter, iv))</code></pre>
+<pre class="console" data-label="KALI"><code>(zham㉿kali)-[/media/sf_downloads]
+$ python3 oracle_first.py
+[+] probe B || C0 accepted, D_K(C0) learned from the oracle
+[+] P_1 = D_K(C0) xor IV
+[+] full outer plaintext recovered</code></pre>
+<h3>Step 4: Parse the outer plaintext and open the inner layer</h3>
+<p>The outer plaintext is laid out like this. The seed at offset 10 is the inner AES-128 key, and the inner IV and the inner ciphertext are carried in the two trailing regions.</p>
+<table><thead><tr><th>Offset</th><th>Size</th><th>Contents</th></tr></thead><tbody><tr><td>0</td><td>8 bytes</td><td>magic <code>OC_SEED2</code></td></tr><tr><td>8</td><td>2 bytes</td><td>marker <code>02 01</code></td></tr><tr><td>10</td><td>16 bytes</td><td>seed, this is the inner AES-128 key</td></tr><tr><td>26</td><td>32 bytes</td><td>inner material</td></tr><tr><td>58</td><td>16 bytes</td><td>inner material</td></tr></tbody></table>
+<p>Decrypting the inner ciphertext with the seed under AES-128-CBC and the inner IV gave the flag. I let the padding check pick the split between the IV and the ciphertext inside the tail rather than hard coding an offset I was not sure of.</p>
+<pre class="python" data-label="PYTHON"><code>from Crypto.Cipher import AES
+from Crypto.Util.Padding import unpad
+
+def unwrap(outer):
+    seed = outer[10:26]                    # inner AES-128 key
+    tail = outer[26:]
+    for split in (16, 32, 48):
+        if len(tail) &lt; split + 16:
+            continue
+        iv, ct = tail[:16], tail[split:]
+        try:
+            plain = unpad(AES.new(seed, AES.MODE_CBC, iv).decrypt(ct), 16)
+        except ValueError:
+            continue
+        if b&quot;RAIJIN&quot; in plain:
+            return plain
+    raise SystemExit(&quot;no valid inner layer found&quot;)
+
+print(unwrap(outer_plain).decode())</code></pre>
+<pre class="console" data-label="KALI"><code>(zham㉿kali)-[/media/sf_downloads]
+$ python3 unwrap.py
+[+] inner key = outer plaintext offset 10, 16 bytes
+[+] inner layer decrypted with the seed and the inner IV
+<span class="spoiler-inline">RAIJIN{cb09bd33-e12e-443d-a553-ce2dcf196751}</span></code></pre>
+<h2><svg class="bolt" viewBox="0 0 24 48" aria-hidden="true"><path d="M15 1 L4 26 h9 l-4 21 L21 20 h-9 l4 -19 z" fill="#a8501d"/></svg><span>Flag</span></h2>
+<div class="spoiler"><button class="spoiler-btn" type="button">click to reveal the flag</button><code class="spoiler-flag">RAIJIN{cb09bd33-e12e-443d-a553-ce2dcf196751}</code></div>
+<h2><svg class="bolt" viewBox="0 0 24 48" aria-hidden="true"><path d="M15 1 L4 26 h9 l-4 21 L21 20 h-9 l4 -19 z" fill="#a8501d"/></svg><span>Lessons Learned</span></h2>
+<ul><li>A padding oracle needs a controllable chaining value, and if the server swaps the IV out then the first block is simply not reachable by the textbook probe. Moving the target block to the end of a two block ciphertext restores the control I needed.</li><li>Separating "the decryption of a block" from "the plaintext of a block" is what made the attack work. The oracle only ever tells me about <code>D_K(C)</code> xor something I control.</li><li>When a key is carried inside the ciphertext of another layer, the outer layer is just a container and the inner key is the payload. Peeling the outer layer byte by byte is enough to read it.</li><li>A chosen plaintext primitive is a strong hint. It confirmed the padding scheme and let me build any candidate block I wanted to probe with.</li><li>Parsing the recovered plaintext by its magic value and its fixed offsets was much faster than guessing a format.</li></ul>
+<h2><svg class="bolt" viewBox="0 0 24 48" aria-hidden="true"><path d="M15 1 L4 26 h9 l-4 21 L21 20 h-9 l4 -19 z" fill="#a8501d"/></svg><span>References</span></h2>
+<ul><li>Padding oracle attack on CBC mode</li><li>PKCS#7 padding and how the padding length byte leaks the oracle</li><li>AES-128-CBC and the chaining of ciphertext blocks</li><li>PyCryptodome, <code>AES.new</code>, <code>MODE_CBC</code> and <code>Crypto.Util.Padding.unpad</code></li><li>Python <code>requests</code> for the oracle loop</li></ul>
+<hr>
+<p>THUNDER. LIGHTNING. FURY.</p></article>
+  <div class="pager"><a href="mga-tala-ni-san-isidro.html"><span>previous</span>Mga Tala Ni San Isidro</a><a href="paper-trail.html" style="text-align:right"><span>next</span>Paper Trail</a></div>
+  <p class="closing"><svg class="boltmark" viewBox="0 0 24 48" aria-hidden="true">
+    <path d="M15 1 L4 26 h9 l-4 21 L21 20 h-9 l4 -19 z"/></svg>Thunder. Lightning. Fury.</p>
+</div>
+<script>
+(function(){
+  var reveal=function(el){el.classList.add('revealed')};
+  document.querySelectorAll('.spoiler-btn').forEach(function(b){
+    b.addEventListener('click',function(){reveal(b.parentElement)});
+  });
+  document.querySelectorAll('.spoiler-inline').forEach(function(s){
+    s.addEventListener('click',function(){reveal(s)});
+  });
+  document.querySelectorAll('.shot-cover').forEach(function(b){
+    b.addEventListener('click',function(){b.parentElement.classList.add('revealed')});
+  });
+})();
+</script>
+
+</body>
+</html>

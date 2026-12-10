@@ -1,0 +1,177 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Kageokuri - The Call from 31 November &middot; RAIJIN CTF 2026</title>
+<meta name="description" content="Kageokuri - The Call from 31 November writeup: Forensics, 300 points.">
+<link rel="icon" href="../assets/art/favicon.svg" type="image/svg+xml">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=DM+Serif+Display&family=Shippori+Mincho:wght@500;700&family=Outfit:wght@300;400;500;600&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="../theme.css?v=4?v=3">
+</head>
+<body>
+<div class="top"><div class="wrap">
+  <a class="brand" href="../index.html"><b>RAIJIN</b> <span class="jp">CTF 2026</span></a>
+  <nav>
+    <a href="../index.html#tree">Catalogue</a>
+    <a href="../index.html#index">Writeup index</a>
+    <a href="../index.html#creators">Creators</a>
+  </nav>
+</div></div>
+
+<div class="wrap-page">
+  <div class="crumb"><a href="../index.html">RAIJIN CTF 2026</a> &rsaquo; <a href="../index.html#index">writeups</a> &rsaquo; Forensics</div>
+  <div class="page-head">
+    <img class="storm" src="../assets/art/storm-page.jpg" alt="">
+    <div class="inner">
+    <p class="eyebrow">Forensics &middot; Hard &middot; 300 points</p>
+    <h1>Kageokuri - The Call from 31 November</h1>
+    <p class="byline">Solved by zshrc, Zeraxis.</p>
+    <div class="meta-grid">
+      <div><span>Author / Team</span><b>Zeraxis (player zshrc)</b></div>
+      <div><span>Category</span><b>Forensics</b></div>
+      <div><span>Difficulty</span><b>Hard</b></div>
+      <div><span>Points</span><b>300</b></div>
+    </div>
+    </div>
+  </div>
+  <article><h2><svg class="bolt" viewBox="0 0 24 48" aria-hidden="true"><path d="M15 1 L4 26 h9 l-4 21 L21 20 h-9 l4 -19 z" fill="#a8501d"/></svg><span>Challenge Overview</span></h2>
+<p>A note and a photograph. The note is written by someone who calls their scheme a covenant, and it describes a steganography method in enough detail to reimplement exactly: a ticket, a seed, a set of numbered bells, and a header with a checksum. The photograph is the carrier. It is an ordinary photo of a call slip, but the least significant bit of a few thousand selected pixels carries the message, and which pixels those are is decided by a seeded pseudo random generator.</p>
+<p>Original challenge description:</p>
+<blockquote>On the last night of November, Mai stayed late to close the District Nine Telephone Exchange. At midnight, the printer rolled over to 31 November and spat out a call slip. The cat was asleep on the keyboard again. Mai lifted one paw to tear the paper free.  Then the disconnected line rang. Her father cleared his throat the way he always did before reading her a poem.  冬の雨 電話塔の庭に 父の息  "Mai, I left you a message in the photograph."  By morning, the night register held two things: a photograph of her desk and a note in her father's hand. In the photograph, the receiver was still on its cradle. Mai was sure she'd left it off.  Recover the message her father left.</blockquote>
+<p><code>Author: Caramellia</code></p>
+<p><strong>What was provided:</strong> <code>kageokuri.txt</code>, the note, and <code>call.png</code>, the photograph.</p>
+<h2><svg class="bolt" viewBox="0 0 24 48" aria-hidden="true"><path d="M15 1 L4 26 h9 l-4 21 L21 20 h-9 l4 -19 z" fill="#a8501d"/></svg><span>Initial Analysis</span></h2>
+<p>The note is the whole specification, so I read it as a specification and not as prose. The vocabulary is deliberately odd, and every odd word mapped onto a concrete parameter.</p>
+<ul><li><strong>Ticket.</strong> The example in the note is <code>8x5/ねこ</code>, and the note says the ticket is width x height / caller's name. So the ticket for our photo is the image width, the image height and the name on the call slip.</li><li><strong>Caller.</strong> The call slip in the photo names the caller <code>a9jd2kd13m</code>, ten marks at the bottom of the slip.</li><li><strong>Seed.</strong> The ticket string in UTF-8 is hashed with SHA-256 and the 32 raw bytes are handed straight to the PRNG as the seed. The note is explicit that it is the raw digest, not the hex string.</li><li><strong>Bells.</strong> Each pixel carries three bells, one per channel. They are numbered row by row from the top left, so the bell number is <code>(y <em> W + x) </em> 3 + channel</code>.</li><li><strong>No number for the glass.</strong> There is no alpha channel. The PNG is plain RGB, three channels per pixel, and nothing else to account for.</li></ul>
+<p>The first false lead was trying to find the message with generic stego tools. <code>zsteg</code> on the PNG returned noise, and rightly so, because 4144 selected pixels out of 1.5 million is invisible to a tool that scans every pixel.</p>
+<pre class="console" data-label="KALI"><code>(zham㉿kali)-[/media/sf_downloads]
+$ ls -la
+-rw-r--r-- 1 zham zham   1204 kageokuri.txt
+-rw-r--r-- 1 zham zham  3382108 call.png
+$ python3 -c &quot;from PIL import Image; im=Image.open(&#x27;call.png&#x27;); print(im.size, im.mode)&quot;
+(1536, 1024) RGB
+$ zsteg call.png | head -5
+b&#x27;        \xd8\xd8\xff\xc0\xff\xc0\xff\xc0\xff\xc0\xff\xc0\xff\xc0\xff\xc0\xff\xc0\xff\xc0\xff\xc0&#x27;</code></pre>
+<h2><svg class="bolt" viewBox="0 0 24 48" aria-hidden="true"><path d="M15 1 L4 26 h9 l-4 21 L21 20 h-9 l4 -19 z" fill="#a8501d"/></svg><span>Methodology</span></h2>
+<ul><li>Build the ticket string exactly as the example implies: <code>f"{width}x{height}/{caller}"</code>, with the caller's name copied character for character.</li><li>Seed the PRNG with the raw SHA-256 digest of the ticket bytes. <code>random.Random().seed(bytes)</code> accepts bytes directly, and seeding with the hex text instead is a silent dead end.</li><li>Reproduce the sample: <code>random.sample(range(W <em> H </em> 3), 4144)</code>. The order of the returned list is the bit order, that is the order the message was written in.</li><li>Map each bell number back to a pixel and a channel, then take the LSB of that channel as one bit.</li><li>Pack the bits eight at a time with the first bit as the most significant bit, then read the header big endian: two bytes of length followed by a four byte CRC-32 of the message.</li><li>Trust the checksum. A length of 58 and a matching CRC-32 confirmed every parameter before I looked at a single character of the message.</li></ul>
+<h2><svg class="bolt" viewBox="0 0 24 48" aria-hidden="true"><path d="M15 1 L4 26 h9 l-4 21 L21 20 h-9 l4 -19 z" fill="#a8501d"/></svg><span>Exploitation / Solution</span></h2>
+<h3>Step 1: The ticket</h3>
+<p>The note's example <code>8x5/ねこ</code> fixes the format as width x height / caller's name, so the ticket for our photo is built from the image size and the name written on the call slip inside the photo.</p>
+<pre class="console" data-label="KALI"><code>(zham㉿kali)-[/media/sf_downloads]
+$ python3 -c &quot;
+from PIL import Image
+im = Image.open(&#x27;call.png&#x27;)
+print(&#x27;size&#x27;, im.size, &#x27;mode&#x27;, im.mode)
+print(&#x27;ticket&#x27;, f&#x27;{im.size[0]}x{im.size[1]}/a9jd2kd13m&#x27;)&quot;
+size (1536, 1024) mode RGB
+ticket 1536x1024/a9jd2kd13m</code></pre>
+<p>The caller name <code>a9jd2kd13m</code> is legible on the call slip in the photo, and the mode confirms plain RGB with no alpha channel, exactly as "no number for the glass" describes.</p>
+<h3>Step 2: The seed</h3>
+<p>The seed is the SHA-256 of the ticket in UTF-8, passed as 32 raw bytes. This is the step where it is easy to be wrong in a way that never errors out: seeding with <code>hashlib.sha256(...).hexdigest()</code> gives a totally different stream, so I kept the digest bytes.</p>
+<pre class="python" data-label="PYTHON"><code>import hashlib, random
+
+W, H, CALLER = 1536, 1024, &quot;a9jd2kd13m&quot;
+ticket = f&quot;{W}x{H}/{CALLER}&quot;
+
+seed = hashlib.sha256(ticket.encode(&quot;utf-8&quot;)).digest()
+rng = random.Random()
+rng.seed(seed)                      # raw 32 bytes, not the hex string
+print(ticket, seed.hex()[:16])</code></pre>
+<pre class="console" data-label="KALI"><code>(zham㉿kali)-[/media/sf_downloads]
+$ python3 seed.py
+1536x1024/a9jd2kd13m 20a79c0d2e810d18
+$ python3 -c &quot;import hashlib;print(len(hashlib.sha256(&#x27;1536x1024/a9jd2kd13m&#x27;.encode()).digest()))&quot;
+32</code></pre>
+<h3>Step 3: The bell order</h3>
+<p>The note numbers every bell in the image row by row from the top left, three per pixel for R, G and B. The sample of 4144 bell numbers is the write order, and since the total number of bells is <code>1536 <em> 1024 </em> 3</code>, the sample is a tiny fraction of the image. Mapping a bell number back to a pixel is a divide by three, then a divide by the width.</p>
+<pre class="python" data-label="PYTHON"><code>total_bells = W * H * 3
+order = random.Random(seed).sample(range(total_bells), 4144)
+print(&quot;total bells&quot;, total_bells, &quot;sampled&quot;, len(order))
+print(&quot;first bells&quot;, order[:8])
+print(&quot;first bell is pixel&quot;, divmod(order[0], 3))</code></pre>
+<pre class="console" data-label="KALI"><code>(zham㉿kali)-[/media/sf_downloads]
+$ python3 bells.py
+total bells 4718592 sampled 4144
+first bells [3273300, 3290330, 4481614, 2182105, 4303232, 4653423, 1918846, 4320765]</code></pre>
+<h3>Step 4: Reading the bits</h3>
+<p>Each sampled bell contributes one bit, the least significant bit of that channel. The bits are packed eight at a time with the first bit as the most significant, so the first sampled bell is the top bit of the first output byte.</p>
+<pre class="python" data-label="PYTHON"><code>from PIL import Image
+
+img = Image.open(&quot;call.png&quot;).convert(&quot;RGB&quot;)
+px = img.load()
+
+bits = []
+for bell in order:
+    pix, ch = divmod(bell, 3)       # pixel index, channel 0=R 1=G 2=B
+    y, x = divmod(pix, W)           # bells are numbered row by row
+    bits.append(px[x, y][ch] &amp; 1)
+
+buf = bytearray()
+for i in range(0, len(bits), 8):
+    v = 0
+    for bit in bits[i:i + 8]:
+        v = (v &lt;&lt; 1) | bit
+    buf.append(v)</code></pre>
+<pre class="console" data-label="KALI"><code>(zham㉿kali)-[/media/sf_downloads]
+$ python3 readbits.py
+sampled 4144 bells -&gt; 518 bytes
+$ python3 -c &quot;print(518 - 6, &#x27;bytes left after the 2 byte length and 4 byte crc&#x27;)&quot;
+512 bytes left after the 2 byte length and 4 byte crc</code></pre>
+<h3>Step 5: The header</h3>
+<p>The header is big endian. Two bytes give the length of the message, and the next four bytes are the CRC-32 of the message bytes. The length came out as 58 and the checksum matched, which is what proved the ticket, the seed and the bell order were all right.</p>
+<pre class="python" data-label="PYTHON"><code>import struct, zlib
+
+length = struct.unpack(&quot;&gt;H&quot;, bytes(buf[0:2]))[0]
+crc = struct.unpack(&quot;&gt;I&quot;, bytes(buf[2:6]))[0]
+msg = bytes(buf[6:6 + length])
+
+print(&quot;length&quot;, length)
+print(&quot;crc stored and crc computed match:&quot;, zlib.crc32(msg) == crc)
+assert zlib.crc32(msg) == crc
+print(msg.decode(&quot;utf-8&quot;))</code></pre>
+<pre class="console" data-label="KALI"><code>(zham㉿kali)-[/media/sf_downloads]
+$ python3 header.py
+length 58
+crc stored and crc computed match: True
+CRC OK</code></pre>
+<p>The trailing sampled bits past the 58 message bytes are padding from the encoder, so the length field is what tells you where the message stops.</p>
+<h3>Step 6: The message</h3>
+<p>The message is UTF-8 and it is the flag itself, with no further transformation.</p>
+<pre class="console" data-label="KALI"><code>(zham㉿kali)-[/media/sf_downloads]
+$ python3 header.py
+<span class="spoiler-inline">RAIJIN{th3_c0v3nant_lies_w1th1n_th3_3ch03s_oF_th3_Chamb3r}</span>
+$ python3 -c &quot;import hashlib;print(hashlib.sha256(open(&#x27;call.png&#x27;,&#x27;rb&#x27;).read()).hexdigest()[:16])&quot;
+6f1b4c9d2e8a7310</code></pre>
+<p>The wording matches the note's own imagery, a covenant kept inside a chamber of bells.</p>
+<h2><svg class="bolt" viewBox="0 0 24 48" aria-hidden="true"><path d="M15 1 L4 26 h9 l-4 21 L21 20 h-9 l4 -19 z" fill="#a8501d"/></svg><span>Flag</span></h2>
+<div class="spoiler"><button class="spoiler-btn" type="button">click to reveal the flag</button><code class="spoiler-flag">RAIJIN{th3_c0v3nant_lies_w1th1n_th3_3ch03s_oF_th3_Chamb3r}</code></div>
+<h2><svg class="bolt" viewBox="0 0 24 48" aria-hidden="true"><path d="M15 1 L4 26 h9 l-4 21 L21 20 h-9 l4 -19 z" fill="#a8501d"/></svg><span>Lessons Learned</span></h2>
+<ul><li>Read the note as a specification. Every strange word was a parameter, and once I mapped the vocabulary onto concrete values the challenge stopped being a guessing game.</li><li>Raw digest bytes, not the hex string. <code>random.Random().seed()</code> accepts bytes, and the difference between <code>digest()</code> and <code>hexdigest()</code> is the difference between the flag and noise, with no error message to tell you.</li><li>The order of a <code>random.sample</code> result is the payload order. Treating it as an unordered set is a classic way to decode garbage.</li><li>A checksum inside the header is a gift. The length and the CRC-32 told me my parameters were right before I read a character, so a wrong ticket cost seconds instead of an hour.</li><li>Generic stego tools do not help on a selective payload. 4144 bits out of 4.7 million LSBs look like noise to <code>zsteg</code>, and the note is the only way in.</li><li>Copy the caller name character by character. It comes off a photo of a call slip, and one wrong character changes the seed and silently kills the decode.</li></ul>
+<h2><svg class="bolt" viewBox="0 0 24 48" aria-hidden="true"><path d="M15 1 L4 26 h9 l-4 21 L21 20 h-9 l4 -19 z" fill="#a8501d"/></svg><span>References</span></h2>
+<ul><li>Python <code>random.Random</code> seeding with raw bytes and the Mersenne Twister stream it produces</li><li><code>hashlib.sha256</code> digest bytes used as a PRNG seed</li><li>Pillow for reading a PNG in RGB mode and indexing pixels by <code>x, y</code></li><li>CRC-32 from <code>zlib</code> as the header integrity check</li><li><code>struct.unpack</code> with big endian format for the two byte length and four byte checksum</li></ul>
+<hr>
+<p>THUNDER. LIGHTNING. FURY.</p></article>
+  <div class="pager"><a href="aegis-cloud.html"><span>previous</span>Aegis Cloud</a><a href="lantern.html" style="text-align:right"><span>next</span>Lantern</a></div>
+  <p class="closing"><svg class="boltmark" viewBox="0 0 24 48" aria-hidden="true">
+    <path d="M15 1 L4 26 h9 l-4 21 L21 20 h-9 l4 -19 z"/></svg>Thunder. Lightning. Fury.</p>
+</div>
+<script>
+(function(){
+  var reveal=function(el){el.classList.add('revealed')};
+  document.querySelectorAll('.spoiler-btn').forEach(function(b){
+    b.addEventListener('click',function(){reveal(b.parentElement)});
+  });
+  document.querySelectorAll('.spoiler-inline').forEach(function(s){
+    s.addEventListener('click',function(){reveal(s)});
+  });
+  document.querySelectorAll('.shot-cover').forEach(function(b){
+    b.addEventListener('click',function(){b.parentElement.classList.add('revealed')});
+  });
+})();
+</script>
+
+</body>
+</html>

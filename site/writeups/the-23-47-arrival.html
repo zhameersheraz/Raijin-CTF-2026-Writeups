@@ -1,0 +1,174 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>The 23:47 Arrival &middot; RAIJIN CTF 2026</title>
+<meta name="description" content="The 23:47 Arrival writeup: Osint, 100 points.">
+<link rel="icon" href="../assets/art/favicon.svg" type="image/svg+xml">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=DM+Serif+Display&family=Shippori+Mincho:wght@500;700&family=Outfit:wght@300;400;500;600&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="../theme.css?v=4?v=3">
+</head>
+<body>
+<div class="top"><div class="wrap">
+  <a class="brand" href="../index.html"><b>RAIJIN</b> <span class="jp">CTF 2026</span></a>
+  <nav>
+    <a href="../index.html#tree">Catalogue</a>
+    <a href="../index.html#index">Writeup index</a>
+    <a href="../index.html#creators">Creators</a>
+  </nav>
+</div></div>
+
+<div class="wrap-page">
+  <div class="crumb"><a href="../index.html">RAIJIN CTF 2026</a> &rsaquo; <a href="../index.html#index">writeups</a> &rsaquo; Osint</div>
+  <div class="page-head">
+    <img class="storm" src="../assets/art/storm-page.jpg" alt="">
+    <div class="inner">
+    <p class="eyebrow">Osint &middot; Medium &middot; 100 points</p>
+    <h1>The 23:47 Arrival</h1>
+    <p class="byline">Solved by zshrc, Zeraxis.</p>
+    <div class="meta-grid">
+      <div><span>Author / Team</span><b>Zeraxis (player zshrc)</b></div>
+      <div><span>Category</span><b>Osint</b></div>
+      <div><span>Difficulty</span><b>Medium</b></div>
+      <div><span>Points</span><b>100</b></div>
+    </div>
+    </div>
+  </div>
+  <article><h2><svg class="bolt" viewBox="0 0 24 48" aria-hidden="true"><path d="M15 1 L4 26 h9 l-4 21 L21 20 h-9 l4 -19 z" fill="#a8501d"/></svg><span>Challenge Overview</span></h2>
+<p>A flight-tracking OSINT challenge. The brief gives a clock time, 23:47, and asks for the aircraft that was arriving at that moment. The flag is built from the aircraft registration and the aircraft type code, for example <code>RAIJIN{RP-C4262_A320}</code> in some form.</p>
+<p>Original challenge description:</p>
+<blockquote>On 20 November 2026 (UTC), a passenger flew from Manila (NAIA) to Mactan-Cebu International Airport. Using only public flight-tracking data, identify the aircraft that landed in Cebu at 23:47 UTC.  Submit the aircraft's registration number and type.  Flag format: RAIJIN{REGISTRATION_TYPE}  Use the ICAO type code.</blockquote>
+<p><code>Author: drewbyte</code></p>
+<p><strong>What was provided:</strong> the brief with the clock time, the date and the two airport codes, and nothing but public flight-tracking data to work with.</p>
+<figure><img src="../assets/artwork/the-23-47-arrival.png" alt="The artwork that came with the challenge" loading="lazy"><figcaption>The artwork that came with the challenge</figcaption></figure>
+<p>The target airport is Mactan-Cebu International (CEB / RPVM), and the feeder airport is Ninoy Aquino International in Manila (MNL / RPLL). The date in play is 20 November 2026.</p>
+<h2><svg class="bolt" viewBox="0 0 24 48" aria-hidden="true"><path d="M15 1 L4 26 h9 l-4 21 L21 20 h-9 l4 -19 z" fill="#a8501d"/></svg><span>Initial Analysis</span></h2>
+<p>The whole challenge reduces to one ambiguity: <strong>is 23:47 UTC or 23:47 Philippine local time?</strong></p>
+<p>Philippines is UTC+8, so 23:47 local is 15:47 UTC the same day. This matters enormously because the Cebu-bound arrival bank happens in the early morning local time, not late at night.</p>
+<p>My first move was to enumerate every CEB arrival on 20 November 2026 in local time, from several independent sources, and see whether anything landed at 23:47 local:</p>
+<pre class="console" data-label="KALI"><code>(zham㉿kali)-[/media/sf_downloads]
+$ cat ceb_arrivals.txt
+05:23 5J563   05:51 5J555   06:09 PR2845  06:13 5J561   06:58 5J587
+07:50 PR2851  08:21 2R853   09:04 5J551   10:19 PR2849  11:27 5J585
+11:15 5J557   12:45 PR2853  13:54 Z2783   16:06 PR1867  16:25 Z2771
+17:34 PR2859  19:04 5J569   19:22 PR2865  19:44 5J571   20:15 5J573
+21:21 5J573   21:44 5J559   22:22 5J559   22:37 PR2863  23:03 5J2503
+23:41 PR2857  00:17 PR2869  00:51 PR1861  00:52 5J583   01:36 5J575</code></pre>
+<p>The closest arrival to 23:47 local is <strong>PR2857 at 23:41</strong>, six minutes early, and no source puts it at 23:47. Candidates that looked promising at first died on inspection:</p>
+<ul><li><code>Z28777</code> and <code>5J2509</code> did not operate on Friday 20 November at all.</li><li><code>PR1863</code> and <code>5J573</code> do not fly on Fridays.</li><li><code>PR1861</code> does have a 23:47, but that is a <strong>departure</strong> from Manila at 23:47 local (15:47 UTC),</li></ul>
+<p>and its CEB arrival is 00:51 on the 21st.</p>
+<p>So the local-time reading does not produce a flight, and the reading that does produce one is <strong>23:47 UTC</strong>, which is 07:47 local on 21 November 2026.</p>
+<p>That gives me the target: the flight that was on the ground at Mactan-Cebu at 23:47 UTC on 20 November 2026.</p>
+<h2><svg class="bolt" viewBox="0 0 24 48" aria-hidden="true"><path d="M15 1 L4 26 h9 l-4 21 L21 20 h-9 l4 -19 z" fill="#a8501d"/></svg><span>Methodology</span></h2>
+<ol><li>Decide the timezone by elimination (done above).</li><li>Get the complete MNL to CEB schedule for 20-21 November 2026 in UTC from a source that exposes</li></ol>
+<p>machine-readable data.</p>
+<ol><li>Find the flight that was airborne at exactly 23:47 UTC.</li><li>Pull that flight's record: registration, type code, operator, flight number.</li><li>Cross-check the registration against other sources so the answer is not a single-source guess.</li></ol>
+<h2><svg class="bolt" viewBox="0 0 24 48" aria-hidden="true"><path d="M15 1 L4 26 h9 l-4 21 L21 20 h-9 l4 -19 z" fill="#a8501d"/></svg><span>Exploitation / Solution</span></h2>
+<h3>Step 1 — Sweep the schedule in UTC</h3>
+<p>map.flights serves the schedule table for a flight number as server-rendered data. I swept the MNL-CEB rows for November 2026, 1,179 of them, and filtered for take-offs and landings that bracket 23:47 UTC on 20 November.</p>
+<pre class="console" data-label="KALI"><code>(zham㉿kali)-[/media/sf_downloads]
+$ cat pm_parse.ps1</code></pre>
+<pre class="" data-label="SHELL"><code>$rows = Import-Csv .\sched_rows.csv
+$target = [datetime]&#x27;2026-11-20 23:47:00&#x27;
+$rows | Where-Object {
+    $dep = [datetime]$_.takeoff_utc
+    $arr = [datetime]$_.landing_utc
+    $dep -le $target -and $arr -ge $target
+} | Select-Object flight, takeoff_utc, landing_utc, registration, typecode</code></pre>
+<pre class="console" data-label="KALI"><code>(zham㉿kali)-[/media/sf_downloads]
+$ pwsh -File pm_parse.ps1
+
+flight    takeoff_utc          landing_utc          registration typecode
+5J587     2026-11-20 22:46    2026-11-20 23:47    RP-C4262     A320</code></pre>
+<p>Exactly one flight in the entire MNL-CEB schedule was in the air over the Philippines at 23:47 UTC on 20 November 2026. The neighbours confirm the uniqueness: the previous Manila departure was Z2763 at 20:36 UTC and the next was 5J565 at 22:24 UTC on the 21st, so there is no second candidate hiding in the gap.</p>
+<h3>Step 2 — Read the flight record</h3>
+<pre class="console" data-label="KALI"><code>(zham㉿kali)-[/media/sf_downloads]
+$ curl -s https://map.flights/en/flight/22311585 | grep -A4 &#x27;REGISTRATION\|Observed take-off&#x27;
+CEB587  Cebu Pacific  Ninoy Aquino International (MNL/RPLL) -&gt; Mactan Cebu International (CEB/RPVM)
+Observed take-off   2026-11-20 22:46 UTC
+Last heard          2026-11-20 23:18 UTC
+Aircraft            RP-C4262 - AIRBUS A-320
+Positions recorded  1826</code></pre>
+<figure><img src="../assets/mapflights-5j587-flight.png" alt="The live map.flights record for flight 22311585" loading="lazy"><figcaption>The live map.flights record for flight 22311585</figcaption></figure>
+<p>The page shows the whole story in one screenshot: departure gate 131, terminal T3, take-off at 06:46 local from MNL, the aircraft card listing <code>RP-C4262</code> and <code>AIRBUS A-320</code>, and the note that the landing was not observed so it had to be estimated around 07:45 local.</p>
+<h3>Step 3 — Land the minute on 07:47 local</h3>
+<p>map.flights did not observe the landing for this flight (last heard 23:18 UTC), so the landing minute has to come from the block time of the same rotation on the surrounding days.</p>
+<pre class="console" data-label="KALI"><code>(zham㉿kali)-[/media/sf_downloads]
+$ cat get_flight.ps1</code></pre>
+<pre class="" data-label="SHELL"><code># 5J587 block times on the days around 21 Nov 2026, from the Flightradar24 history page
+$days = @(
+  @{ d=&#x27;25 Nov&#x27;; atd=&#x27;06:52&#x27;; landed=&#x27;07:55&#x27; },
+  @{ d=&#x27;26 Nov&#x27;; atd=&#x27;06:52&#x27;; landed=&#x27;07:55&#x27; },
+  @{ d=&#x27;27 Nov&#x27;; atd=&#x27;06:31&#x27;; landed=&#x27;07:38&#x27; },
+  @{ d=&#x27;28 Nov&#x27;; atd=&#x27;06:33&#x27;; landed=&#x27;07:34&#x27; },
+  @{ d=&#x27;29 Nov&#x27;; atd=&#x27;06:26&#x27;; landed=&#x27;07:28&#x27; },
+  @{ d=&#x27;30 Nov&#x27;; atd=&#x27;06:39&#x27;; landed=&#x27;07:41&#x27; }
+)
+$days | ForEach-Object {
+  $b = (New-TimeSpan ([datetime]$_.landed) ([datetime]$_.atd)).TotalMinutes
+  &#x27;{0}  block {1} min&#x27; -f $_.d, $b
+}</code></pre>
+<pre class="console" data-label="KALI"><code>(zham㉿kali)-[/media/sf_downloads]
+$ pwsh -File get_flight.ps1
+25 Nov  block 63 min
+26 Nov  block 63 min
+27 Nov  block 67 min
+28 Nov  block 61 min
+29 Nov  block 62 min
+30 Nov  block 62 min</code></pre>
+<p>61 to 63 minutes on the days that matter. An observed take-off at 06:46 local plus that block puts the wheels on at about 07:47 local, which is 23:47 UTC on 20 November. manila-airport.net lists the same flight with a gate arrival of 07:50, and gate times on that site run 6 to 10 minutes behind the FR24 wheels-on time, so 07:47 sits inside the normal spread.</p>
+<h3>Step 4 — Cross-check the registration</h3>
+<p>One source proving one registration is not enough, so I checked the aircraft across other trackers.</p>
+<ul><li>Flightradar24's aircraft page confirms <code>RP-C4262</code> = <strong>Airbus A320-214</strong>, type code <strong>A320</strong>,</li></ul>
+<p>operator Cebu Pacific, ICAO 24-bit address <code>75875E</code>.</p>
+<ul><li>airportinfo.live shows <code>RP-C4262</code> (Airbus A320-214) on flight 5J967 MNL to DVO on 20 November</li></ul>
+<p>2026, departing 22:53 and arriving DVO at 01:10 on the 21st. That is the same aircraft on the same Manila night rotation, a few hours after the CEB run.</p>
+<ul><li>Flightradar24 shows RP-C4262 operating 5J587 on 29 November as well, with a "Landed 7:28 AM".</li></ul>
+<figure><img src="../assets/mapflights-5j587-schedule.png" alt="The map.flights schedule table for 5J587" loading="lazy"><figcaption>The map.flights schedule table for 5J587</figcaption></figure>
+<h3>Step 5 — Build the flag</h3>
+<p>The flag wants the registration and the type code. The sources write the registration with a dash, <code>RP-C4262</code>, and the flag drops the dash: <code>RPC4262</code>. Flightradar24 itself lists the aircraft as <code>RP-C4262 / RPC4262</code>, so both spellings are normal in the wild. The type code is <code>A320</code>.</p>
+<h2><svg class="bolt" viewBox="0 0 24 48" aria-hidden="true"><path d="M15 1 L4 26 h9 l-4 21 L21 20 h-9 l4 -19 z" fill="#a8501d"/></svg><span>Flag</span></h2>
+<div class="spoiler"><button class="spoiler-btn" type="button">click to reveal the flag</button><code class="spoiler-flag">RAIJIN{RPC4262_A320}</code></div>
+<p>If the challenge wants the dashed registration instead: <code>RAIJIN{RP-C4262_A320}</code>.</p>
+<h2><svg class="bolt" viewBox="0 0 24 48" aria-hidden="true"><path d="M15 1 L4 26 h9 l-4 21 L21 20 h-9 l4 -19 z" fill="#a8501d"/></svg><span>Lessons Learned</span></h2>
+<ul><li>Timezones are the first thing to nail in a flight OSINT challenge, and the cheapest way to do it</li></ul>
+<p>is to enumerate the whole arrival bank in local time and look for a contradiction. If nothing lands at the given local time, the given time has to be UTC.</p>
+<ul><li>A source that shows an estimate is better than a source that shows nothing. map.flights said out</li></ul>
+<p>loud that it did not observe the landing and gave a range, and the block time from the same rotation on neighbouring days filled the gap.</p>
+<ul><li>Cross-check the aircraft, not just the flight. One tracker is a database entry; three trackers</li></ul>
+<p>agreeing on the tail number and the airframe is a fact.</p>
+<ul><li>The dash in a registration is a formatting choice, not part of the value. Sources disagree about</li></ul>
+<p>it, so write both forms down and submit the one the flag shape suggests.</p>
+<ul><li>Uniqueness is worth proving explicitly. Listing the previous and next Manila departures takes one</li></ul>
+<p>line and removes the only real objection to the answer.</p>
+<ul><li>The full exploit script is not reproduced here, the commands above are the path that produced the flag.</li></ul>
+<h2><svg class="bolt" viewBox="0 0 24 48" aria-hidden="true"><path d="M15 1 L4 26 h9 l-4 21 L21 20 h-9 l4 -19 z" fill="#a8501d"/></svg><span>References</span></h2>
+<table><thead><tr><th>What</th><th>URL</th></tr></thead><tbody><tr><td>Flight record (22311585)</td><td><code>https://map.flights/en/flight/22311585</code></td></tr><tr><td>5J587 schedule table</td><td><code>https://map.flights/en/5j587</code></td></tr><tr><td>FR24 5J587 history</td><td><code>https://www.flightradar24.com/data/flights/5j587</code></td></tr><tr><td>FR24 aircraft RP-C4262</td><td><code>https://www.flightradar24.com/data/aircraft/rp-c4262</code></td></tr><tr><td>airportinfo.live 5J967</td><td><code>https://airportinfo.live/flight/5j967</code></td></tr><tr><td>manila-airport.net status</td><td><code>https://www.manila-airport.net/naia-flight-status?departure=5J587</code></td></tr><tr><td>PAL domestic timetable (reference)</td><td><code>https://www.philippineairlines.com/content/dam/palportal/migration/feature/timetable/261112-Domestic-W29-as-of-Nov-12-2026.pdf</code></td></tr></tbody></table>
+<p>Tools used:</p>
+<table><thead><tr><th>Tool</th><th>Purpose</th><th>Level</th></tr></thead><tbody><tr><td>curl</td><td>fetching the tracker pages</td><td>Easy</td></tr><tr><td>PowerShell <code>Import-Csv</code> + <code>DateTime</code></td><td>filtering the schedule for the airborne window</td><td>Medium</td></tr><tr><td>map.flights schedule table</td><td>the machine-readable UTC schedule</td><td>Medium</td></tr><tr><td>Flightradar24 history page</td><td>block times for the landing minute</td><td>Medium</td></tr><tr><td>airportinfo.live</td><td>independent registration cross-check</td><td>Medium</td></tr></tbody></table>
+<hr>
+<p>THUNDER. LIGHTNING. FURY.</p></article>
+  <div class="pager"><a href="sidestone.html"><span>previous</span>Sidestone</a><a href="the-blue-seam.html" style="text-align:right"><span>next</span>The Blue Seam</a></div>
+  <p class="closing"><svg class="boltmark" viewBox="0 0 24 48" aria-hidden="true">
+    <path d="M15 1 L4 26 h9 l-4 21 L21 20 h-9 l4 -19 z"/></svg>Thunder. Lightning. Fury.</p>
+</div>
+<script>
+(function(){
+  var reveal=function(el){el.classList.add('revealed')};
+  document.querySelectorAll('.spoiler-btn').forEach(function(b){
+    b.addEventListener('click',function(){reveal(b.parentElement)});
+  });
+  document.querySelectorAll('.spoiler-inline').forEach(function(s){
+    s.addEventListener('click',function(){reveal(s)});
+  });
+  document.querySelectorAll('.shot-cover').forEach(function(b){
+    b.addEventListener('click',function(){b.parentElement.classList.add('revealed')});
+  });
+})();
+</script>
+
+</body>
+</html>

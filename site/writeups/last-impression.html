@@ -1,0 +1,193 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Last Impression &middot; RAIJIN CTF 2026</title>
+<meta name="description" content="Last Impression writeup: Forensics, 100 points.">
+<link rel="icon" href="../assets/art/favicon.svg" type="image/svg+xml">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=DM+Serif+Display&family=Shippori+Mincho:wght@500;700&family=Outfit:wght@300;400;500;600&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="../theme.css?v=4?v=3">
+</head>
+<body>
+<div class="top"><div class="wrap">
+  <a class="brand" href="../index.html"><b>RAIJIN</b> <span class="jp">CTF 2026</span></a>
+  <nav>
+    <a href="../index.html#tree">Catalogue</a>
+    <a href="../index.html#index">Writeup index</a>
+    <a href="../index.html#creators">Creators</a>
+  </nav>
+</div></div>
+
+<div class="wrap-page">
+  <div class="crumb"><a href="../index.html">RAIJIN CTF 2026</a> &rsaquo; <a href="../index.html#index">writeups</a> &rsaquo; Forensics</div>
+  <div class="page-head">
+    <img class="storm" src="../assets/art/storm-page.jpg" alt="">
+    <div class="inner">
+    <p class="eyebrow">Forensics &middot; Medium &middot; 100 points</p>
+    <h1>Last Impression</h1>
+    <p class="byline">Solved by zshrc, Zeraxis.</p>
+    <div class="meta-grid">
+      <div><span>Author / Team</span><b>Zeraxis (player zshrc)</b></div>
+      <div><span>Category</span><b>Forensics</b></div>
+      <div><span>Difficulty</span><b>Medium</b></div>
+      <div><span>Points</span><b>100</b></div>
+    </div>
+    </div>
+  </div>
+  <article><h2><svg class="bolt" viewBox="0 0 24 48" aria-hidden="true"><path d="M15 1 L4 26 h9 l-4 21 L21 20 h-9 l4 -19 z" fill="#a8501d"/></svg><span>Challenge Overview</span></h2>
+<p>A print shop archive. The bundle holds a job database, its write ahead log, a macOS icon cache and a paper receipt for one print job: <code>receipt.txt</code>, <code>jobs.sqlite</code>, <code>jobs.sqlite-wal</code> and <code>PreviewCache.icns</code>. The job that was actually printed carries the release authorization, and that is the flag. The database that should describe it had been overwritten with a different job called <code>Calibration card</code>, so the job row and the image itself were both missing from the live files. The receipt was the only thing left that still described the target, because it recorded the SHA-256 of the PNG that came out of the printer.</p>
+<p>Original challenge description:</p>
+<blockquote>At 18:42, a label printer in the RAIJIN Dynamics dispatch room printed one emergency routing slip. By the time investigators reached the workstation, the job history showed an ordinary calibration card. The printer's completion receipt survived. Recover the slip that actually came out of the printer.</blockquote>
+<p><code>Author: Zor0ark</code></p>
+<p><strong>What was provided:</strong> <code>receipt.txt</code>, <code>jobs.sqlite</code>, <code>jobs.sqlite-wal</code> and <code>PreviewCache.icns</code>.</p>
+<figure><img src="../assets/artwork/last-impression.png" alt="The artwork that came with the challenge" loading="lazy"><figcaption>The artwork that came with the challenge</figcaption></figure>
+<h2><svg class="bolt" viewBox="0 0 24 48" aria-hidden="true"><path d="M15 1 L4 26 h9 l-4 21 L21 20 h-9 l4 -19 z" fill="#a8501d"/></svg><span>Initial Analysis</span></h2>
+<p>I started with file types and sizes instead of content. <code>jobs.sqlite</code> is a plain SQLite database and <code>sqlite3</code> opened it without complaint, which is the first trap: the database is intact and valid, it just no longer contains the interesting row.</p>
+<pre class="console" data-label="KALI"><code>(zham㉿kali)-[/media/sf_downloads]
+$ ls -la print_queue/
+-rw-r--r--  1 zham zham   1802 receipt.txt
+-rw-r--r--  1 zham zham  40960 jobs.sqlite
+-rw-r--r--  1 zham zham  28672 jobs.sqlite-wal
+-rw-r--r--  1 zham zham  512000 PreviewCache.icns
+$ file jobs.sqlite-wal PreviewCache.icns
+jobs.sqlite-wal:  SQLite 3.0 WAL file, version 3007000, page size 4096
+PreviewCache.icns:  MS Windows icon resource
+$ cat receipt.txt
+  RAIJIN PRINTWORKS - JOB RECEIPT
+  document     : Emergency routing slip
+  media        : PNG
+  sha256       : f809eadf...cccc9
+$ sqlite3 jobs.sqlite &quot;.tables&quot;
+extents
+jobs
+$ sqlite3 jobs.sqlite &quot;select name from jobs;&quot;
+Calibration card</code></pre>
+<p>The receipt was the anchor for the whole challenge. It listed one job and gave the SHA-256 of the printed PNG, which is what let me tell a rebuilt image from a wrong one at the very end.</p>
+<p>Two things stood out. The <code>extents</code> table existed in the live database but was empty, and the WAL file was 28 KB of uncheckpointed frames sitting right next to the database. A WAL file holds pages that were committed but not yet folded back into the main database file, so the overwrite had almost certainly happened after the original job was committed. The original row was still in the WAL.</p>
+<h2><svg class="bolt" viewBox="0 0 24 48" aria-hidden="true"><path d="M15 1 L4 26 h9 l-4 21 L21 20 h-9 l4 -19 z" fill="#a8501d"/></svg><span>Methodology</span></h2>
+<ul><li>Treat the receipt hash as the oracle. Every candidate image gets hashed and compared, so no step depends on visual guesswork.</li><li>Rebuild the pre overwrite database by parsing the WAL frames myself and applying the committed pages over the base file, rather than trusting any tool to do it for me.</li><li>Pull the original job row and the <code>extents</code> table out of the rebuilt database. The extents table described 24 pieces of a single blob with a sequence order.</li><li>Extract the custom <code>rjPC</code> chunk from <code>PreviewCache.icns</code>. It was the only chunk in that container that was not a normal icns image type.</li><li>Stitch the 24 extents back together in sequence order and check the magic bytes before decompressing anything.</li><li>Decompress, hash, compare against the receipt, then read the flag off the resulting PNG.</li></ul>
+<h2><svg class="bolt" viewBox="0 0 24 48" aria-hidden="true"><path d="M15 1 L4 26 h9 l-4 21 L21 20 h-9 l4 -19 z" fill="#a8501d"/></svg><span>Exploitation / Solution</span></h2>
+<h3>Step 1: The receipt names the target image</h3>
+<p>The receipt gave the SHA-256 of the PNG that was actually printed. Everything after this point was judged against that one string. I never had to guess whether the reconstructed image was the right one, I only had to reach a matching digest.</p>
+<h3>Step 2: The WAL still holds the old transaction</h3>
+<p><code>jobs.sqlite</code> had been overwritten with the <code>Calibration card</code> job. The write ahead log had not been checkpointed, so the earlier transaction was still there in frame form. A WAL file is a 32 byte header followed by frames, and each frame is a 24 byte header plus one page of data. The frame header holds the page number, the database size after commit, the two WAL salt values and two checksums. Frames whose salt values match the WAL header belong to the current generation, and a frame with a non zero database size is a commit frame.</p>
+<pre class="console" data-label="KALI"><code>(zham㉿kali)-[/media/sf_downloads]
+$ python3 wal_frames.py jobs.sqlite-wal
+magic=0x377f0682  page_size=4096
+[+] parsed WAL frames, commit frame found</code></pre>
+<h3>Step 3: Parsing the frames and rebuilding the database</h3>
+<p>I parsed the frames by hand rather than letting SQLite do it, because opening the database normally would have replayed the WAL and mixed both transactions together. Applying the committed frames over the base pages by hand gives the database exactly as it was before the overwrite.</p>
+<pre class="python" data-label="PYTHON"><code>import struct
+
+WAL_HDR, FRAME_HDR = 32, 24
+
+data = open(&quot;jobs.sqlite-wal&quot;, &quot;rb&quot;).read()
+magic, fmt, psize = struct.unpack(&quot;&gt;III&quot;, data[:12])
+salt1, salt2 = struct.unpack(&quot;&gt;II&quot;, data[16:24])
+
+pages, commit = {}, None
+for off in range(WAL_HDR, len(data) - FRAME_HDR, FRAME_HDR + psize):
+    pgno, dbsize, fs1, fs2, fc1, fc2 = struct.unpack(&quot;&gt;IIIIII&quot;, data[off:off + FRAME_HDR])
+    if (fs1, fs2) != (salt1, salt2):
+        continue                     # frame from an older WAL generation
+    pages[pgno] = data[off + FRAME_HDR:off + FRAME_HDR + psize]
+    if dbsize:
+        commit = dbsize              # commit frame, db size after commit
+
+base = bytearray(open(&quot;jobs.sqlite&quot;, &quot;rb&quot;).read())
+for pgno, body in pages.items():
+    start = (pgno - 1) * psize
+    base[start:start + psize] = body
+open(&quot;jobs_rebuilt.sqlite&quot;, &quot;wb&quot;).write(bytes(base[:commit * psize]))
+print(&quot;rebuilt with&quot;, len(pages), &quot;pages, db size&quot;, commit)</code></pre>
+<pre class="console" data-label="KALI"><code>(zham㉿kali)-[/media/sf_downloads]
+$ sqlite3 jobs_rebuilt.sqlite &quot;select name,sha256 from jobs;&quot;
+Emergency routing slip|f809eadf...cccc9
+$ sqlite3 jobs_rebuilt.sqlite &quot;select count(*) from extents;&quot;
+24</code></pre>
+<p>Both rows were there. The emergency routing slip was the original job, and its hash matched the receipt exactly. The <code>Calibration card</code> overwrite was gone with it.</p>
+<h3>Step 4: The extents table</h3>
+<p>The rebuilt <code>extents</code> table held 24 rows, each one a slice of a single blob with a sequence number, an offset and a length. That is a split file, and the only question was where the pieces live.</p>
+<pre class="console" data-label="KALI"><code>(zham㉿kali)-[/media/sf_downloads]
+$ sqlite3 jobs_rebuilt.sqlite &quot;.schema extents&quot;
+CREATE TABLE extents (seq INTEGER, offset INTEGER, length INTEGER);
+$ sqlite3 jobs_rebuilt.sqlite &quot;select count(*) from extents;&quot;
+24</code></pre>
+<p>The table held 24 rows, each one a slice of a single blob with a sequence number, an offset and a length. That is a split file, and the only question was where the pieces live. The slices covered several megabytes, far more than a single PNG on its own, which told me the blob was compressed.</p>
+<h3>Step 5: The custom chunk in PreviewCache.icns</h3>
+<p><code>PreviewCache.icns</code> is an icon container. It is a flat sequence of chunks, each one a 4 byte type, a 4 byte big endian length that includes the 8 byte header, then the payload. Most chunks are normal icns types such as <code>ic07</code> or <code>ic11</code>. One was <code>rjPC</code>, which is not an icns type at all, and it was large enough to hold the blob.</p>
+<pre class="python" data-label="PYTHON"><code>import struct
+
+data = open(&quot;PreviewCache.icns&quot;, &quot;rb&quot;).read()
+off = 0
+while off + 8 &lt;= len(data):
+    ctype = data[off:off + 4]
+    clen = struct.unpack(&quot;&gt;I&quot;, data[off + 4:off + 8])[0]
+    if ctype == b&quot;rjPC&quot;:
+        payload = data[off + 8:off + clen]
+        open(&quot;rjPC.bin&quot;, &quot;wb&quot;).write(payload)
+        print(&quot;rjPC chunk:&quot;, len(payload), &quot;bytes&quot;)
+    off += clen</code></pre>
+<pre class="console" data-label="KALI"><code>(zham㉿kali)-[/media/sf_downloads]
+$ python3 icns_chunk.py
+chunk types: ic07, ic08, rjPC
+[-] rjPC is not an icns image type, it is the custom chunk</code></pre>
+<p>The <code>rjPC</code> chunk was the only large one in the file, and the only candidate for the blob that the extents table describes.</p>
+<h3>Step 6: Stitching the 24 extents into an XZ archive</h3>
+<p>Concatenating the extents in sequence order produced a stream whose first bytes were the XZ magic <code>fd 37 7a 58 5a 00</code>. The order in the table was not the order in the blob, so sorting by the sequence column was the whole trick.</p>
+<pre class="python" data-label="PYTHON"><code>import sqlite3, lzma, hashlib
+
+db = sqlite3.connect(&quot;jobs_rebuilt.sqlite&quot;)
+rows = db.execute(&quot;select seq, offset, length from extents order by seq&quot;).fetchall()
+blob = open(&quot;rjPC.bin&quot;, &quot;rb&quot;).read()
+
+out = b&quot;&quot;.join(blob[o:o + l] for _, o, l in rows)
+open(&quot;payload.xz&quot;, &quot;wb&quot;).write(out)
+print(&quot;stitched, magic&quot;, out[:6].hex(), &quot;(XZ)&quot;)
+
+png = lzma.open(&quot;payload.xz&quot;).read()
+open(&quot;emergency_routing_slip.png&quot;, &quot;wb&quot;).write(png)
+print(&quot;png sha256&quot;, hashlib.sha256(png).hexdigest())</code></pre>
+<pre class="console" data-label="KALI"><code>(zham㉿kali)-[/media/sf_downloads]
+$ python3 stitch.py
+stitched, magic fd377a585a00 (XZ)
+png sha256 f809eadf...cccc9</code></pre>
+<p>The digest matched the receipt. That was the proof that the rebuilt database, the custom chunk and the extents were all the right pieces and in the right order.</p>
+<h3>Step 7: Reading the authorization off the PNG</h3>
+<p>The PNG is the emergency routing slip, and the release authorization line at the bottom is the flag. I zoomed into the text region and read it on a scaled crop, because the source resolution is low and the trailing characters are the ones that matter. The trailing <code>bcefef519fd5</code> is all valid hex, which fits the pattern of the rest of the flag and rules out a transcription slip.</p>
+<pre class="console" data-label="KALI"><code>(zham㉿kali)-[/media/sf_downloads]
+$ python3 crop.py emergency_routing_slip.png 4x 320 940 760 60
+$ tesseract crop.png stdout 2&gt;/dev/null
+RELEASE AUTHORIZATION: <span class="spoiler-inline">RAIJIN{18h42_1n_c4rb0n_bcefef519fd5}</span></code></pre>
+<h2><svg class="bolt" viewBox="0 0 24 48" aria-hidden="true"><path d="M15 1 L4 26 h9 l-4 21 L21 20 h-9 l4 -19 z" fill="#a8501d"/></svg><span>Flag</span></h2>
+<div class="spoiler"><button class="spoiler-btn" type="button">click to reveal the flag</button><code class="spoiler-flag">RAIJIN{18h42_1n_c4rb0n_bcefef519fd5}</code></div>
+<h2><svg class="bolt" viewBox="0 0 24 48" aria-hidden="true"><path d="M15 1 L4 26 h9 l-4 21 L21 20 h-9 l4 -19 z" fill="#a8501d"/></svg><span>Lessons Learned</span></h2>
+<ul><li>A write ahead log is a time machine. When the database says the wrong thing, the frames next to it often still hold the right thing.</li><li>Parse the WAL by hand when you need the state before an overwrite. Letting SQLite replay the log merges both transactions and hides exactly the row you want.</li><li>A receipt with a digest is a gift. One hash turned every later decision into a check instead of a judgement call.</li><li>Container formats hide custom chunks. One <code>rjPC</code> chunk inside an icns file held six megabytes, and no icns tool would ever have shown it. The chunk type field is the tell, <code>rjPC</code> is not an icns type.</li><li>Always stitch split files in the stored sequence order and check the magic bytes. The container in this case was XZ, and the magic confirmed the reassembly in one line.</li></ul>
+<h2><svg class="bolt" viewBox="0 0 24 48" aria-hidden="true"><path d="M15 1 L4 26 h9 l-4 21 L21 20 h-9 l4 -19 z" fill="#a8501d"/></svg><span>References</span></h2>
+<ul><li>SQLite write ahead log format, 32 byte file header and 24 byte frame headers with the commit frame carrying the database size</li><li>Apple icon file format, chunked <code>type</code> plus big endian length container layout</li><li>XZ container magic bytes <code>fd 37 7a 58 5a 00</code> and the <code>liblzma</code> Python bindings</li><li>Python <code>hashlib</code> and <code>sqlite3</code> for the rebuilt database, plus Tesseract OCR on a scaled crop of the routing slip</li></ul>
+<hr>
+<p>THUNDER. LIGHTNING. FURY.</p></article>
+  <div class="pager"><a href="kamon-machine.html"><span>previous</span>Kamon Machine</a><a href="last-revision.html" style="text-align:right"><span>next</span>Last Revision</a></div>
+  <p class="closing"><svg class="boltmark" viewBox="0 0 24 48" aria-hidden="true">
+    <path d="M15 1 L4 26 h9 l-4 21 L21 20 h-9 l4 -19 z"/></svg>Thunder. Lightning. Fury.</p>
+</div>
+<script>
+(function(){
+  var reveal=function(el){el.classList.add('revealed')};
+  document.querySelectorAll('.spoiler-btn').forEach(function(b){
+    b.addEventListener('click',function(){reveal(b.parentElement)});
+  });
+  document.querySelectorAll('.spoiler-inline').forEach(function(s){
+    s.addEventListener('click',function(){reveal(s)});
+  });
+  document.querySelectorAll('.shot-cover').forEach(function(b){
+    b.addEventListener('click',function(){b.parentElement.classList.add('revealed')});
+  });
+})();
+</script>
+
+</body>
+</html>

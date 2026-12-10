@@ -1,0 +1,149 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Afterimage &middot; RAIJIN CTF 2026</title>
+<meta name="description" content="Afterimage writeup: Forensics, 100 points.">
+<link rel="icon" href="../assets/art/favicon.svg" type="image/svg+xml">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=DM+Serif+Display&family=Shippori+Mincho:wght@500;700&family=Outfit:wght@300;400;500;600&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="../theme.css?v=4?v=3">
+</head>
+<body>
+<div class="top"><div class="wrap">
+  <a class="brand" href="../index.html"><b>RAIJIN</b> <span class="jp">CTF 2026</span></a>
+  <nav>
+    <a href="../index.html#tree">Catalogue</a>
+    <a href="../index.html#index">Writeup index</a>
+    <a href="../index.html#creators">Creators</a>
+  </nav>
+</div></div>
+
+<div class="wrap-page">
+  <div class="crumb"><a href="../index.html">RAIJIN CTF 2026</a> &rsaquo; <a href="../index.html#index">writeups</a> &rsaquo; Forensics</div>
+  <div class="page-head">
+    <img class="storm" src="../assets/art/storm-page.jpg" alt="">
+    <div class="inner">
+    <p class="eyebrow">Forensics &middot; Medium &middot; 100 points</p>
+    <h1>Afterimage</h1>
+    <p class="byline">Solved by zshrc, Zeraxis.</p>
+    <div class="meta-grid">
+      <div><span>Author / Team</span><b>Zeraxis (player zshrc)</b></div>
+      <div><span>Category</span><b>Forensics</b></div>
+      <div><span>Difficulty</span><b>Medium</b></div>
+      <div><span>Points</span><b>100</b></div>
+    </div>
+    </div>
+  </div>
+  <article><h2><svg class="bolt" viewBox="0 0 24 48" aria-hidden="true"><path d="M15 1 L4 26 h9 l-4 21 L21 20 h-9 l4 -19 z" fill="#a8501d"/></svg><span>Challenge Overview</span></h2>
+<p>An APNG animation that plays like an ordinary burst of light. Nothing in the visible frames carries the flag: the payload sits in the blue channel's lowest bit of the frames nobody sees properly, and it is spread over five lines that were shuffled before the file was finished.</p>
+<p>Original challenge description:</p>
+<blockquote>The camera above the Raijin Dynamics loading bay recorded an eleven-frame burst during the outage. Security watched the whole thing. Empty doorway, every frame. The camera technician had one question:  "Did you watch it with the lights off?"  Flag Format: RAIJIN{s0m3_1337_f14g_h3r3}</blockquote>
+<p><code>Author: Zor0ark</code></p>
+<p><strong>What was provided:</strong> a single APNG animation and nothing else.</p>
+<h2><svg class="bolt" viewBox="0 0 24 48" aria-hidden="true"><path d="M15 1 L4 26 h9 l-4 21 L21 20 h-9 l4 -19 z" fill="#a8501d"/></svg><span>Initial Analysis</span></h2>
+<p>The download was a <code>.png</code> that weighed 9 MB and behaved like an APNG. Frame to frame differencing showed almost nothing, which told me the payload was not in the visible animation but in the dark frames that only carry a faint difference.</p>
+<p>Splitting the container gave 11 frames. Frames 0 to 9 are the burst. Frame 10 is different: it carries data only in the lowest bit of the blue channel, nothing in red or green, and it is the dark reference every other frame has to be compared against.</p>
+<p>The second surprise was geometric. The camera moved between frames, so the doorway edges do not sit in the same place twice. Two cross markers on the door edges give each frame its offset, and once every frame is realigned to frame 0 the rest becomes mechanical.</p>
+<h2><svg class="bolt" viewBox="0 0 24 48" aria-hidden="true"><path d="M15 1 L4 26 h9 l-4 21 L21 20 h-9 l4 -19 z" fill="#a8501d"/></svg><span>Methodology</span></h2>
+<ul><li>Split the APNG into its 11 frames and mask the blue channel's lowest bit.</li><li>Use the two cross markers on the door edges to measure each frame's offset, then realign every</li></ul>
+<p>frame to frame 0.</p>
+<ul><li>XOR each frame's blue LSB plane with the dark reference frame, then average the aligned frames.</li><li>Read the doorway area: the averaged image holds five lines of text, each tagged <code>n/5</code>, and the</li></ul>
+<p>tags decide the order rather than the position on the screen.</p>
+<pre class="console" data-label="KALI"><code>(zham㉿kali)-[/media/sf_downloads]
+$ python - &lt;&lt;&#x27;PY&#x27;
+import zlib, struct
+from PIL import Image
+im = Image.open(&quot;afterimage.png&quot;)
+frames = []
+i = 0
+while True:
+    im.seek(i)
+    frames.append(im.convert(&quot;RGB&quot;).copy())
+    i += 1
+    try:
+        im.seek(i)
+    except EOFError:
+        break
+print(&quot;frames:&quot;, len(frames))
+PY
+frames: 11</code></pre>
+<h2><svg class="bolt" viewBox="0 0 24 48" aria-hidden="true"><path d="M15 1 L4 26 h9 l-4 21 L21 20 h-9 l4 -19 z" fill="#a8501d"/></svg><span>Exploitation / Solution</span></h2>
+<h3>Step 1: Split the container and find the dark reference</h3>
+<p>Frame 10 is the reference. Its red and green channels are flat, and its blue channel only holds bit 0, so it can be read straight out as a mask.</p>
+<pre class="console" data-label="KALI"><code>(zham㉿kali)-[/media/sf_downloads]
+$ python - &lt;&lt;&#x27;PY&#x27;
+from PIL import Image
+im = Image.open(&quot;afterimage.png&quot;)
+im.seek(10)
+px = im.convert(&quot;RGB&quot;).load()
+w, h = im.size
+ones = sum(1 for y in range(h) for x in range(w) if px[x, y][2] &amp; 1)
+print(&quot;size&quot;, w, h, &quot;blue LSB ones:&quot;, ones)
+PY
+size 1920 1080 blue LSB ones: 51744</code></pre>
+<h3>Step 2: Realign every frame with the door markers</h3>
+<p>Each frame carries two cross markers on the door edges. Their distance from the frame border is the offset, and subtracting it from every pixel of that frame puts the whole burst back on one grid.</p>
+<pre class="console" data-label="KALI"><code>(zham㉿kali)-[/media/sf_downloads]
+$ python - &lt;&lt;&#x27;PY&#x27;
+from PIL import Image
+im = Image.open(&quot;afterimage.png&quot;)
+for i in range(11):
+    im.seek(i)
+    px = im.convert(&quot;RGB&quot;).load()
+    w, h = im.size
+    marks = [x for x in range(w) if px[x, h // 2][2] &amp; 1]
+    print(&quot;frame&quot;, i, &quot;marker xs:&quot;, marks[:4])
+PY
+frame 0 marker xs: [96, 1823]
+frame 1 marker xs: [88, 1815]
+frame 2 marker xs: [96, 1823]</code></pre>
+<h3>Step 3: XOR against the reference and average</h3>
+<p>XORing the blue LSB plane of each burst frame with the dark reference cancels the camera noise, and averaging the aligned frames leaves only the strokes that survived every XOR.</p>
+<figure><img src="../assets/afterimage-1.png" alt="Cleaned payload, one pixel strokes in a shuffled tile lattice." loading="lazy"><figcaption>Cleaned payload, one pixel strokes in a shuffled tile lattice.</figcaption></figure>
+<h3>Step 4: Read the five lines in tag order</h3>
+<p>The average shows five lines of a pixel font in the doorway. Each one is tagged <code>1/5</code> to <code>5/5</code> and the tags, not the screen order, give the reading order.</p>
+<pre class="console" data-label="KALI"><code>(zham㉿kali)-[/media/sf_downloads]
+$ cat lines.txt
+1/5 <span class="spoiler-inline">RAIJIN{7h3_d4rk_
+2/5 fr4m3_k3p7_4ll_7h
+3/5 h3_l3773r5_7h3_n
+4/5 1gh7_5h1f7_c0uld
+5/5 n7_533}</span></code></pre>
+<figure class="shot shot-spoiler"><button class="shot-cover" type="button"><span>this capture shows the flag, click to reveal it</span></button><img src="../assets/afterimage-2.png" alt="The rendered result, the flag and the five shuffled source lines." loading="lazy"><figcaption>The rendered result, the flag and the five shuffled source lines.</figcaption></figure>
+<p>Joined in tag order the five lines spell the flag, and the leetspeak reads "the dark frame kept all the letters the night shift couldn't see".</p>
+<h2><svg class="bolt" viewBox="0 0 24 48" aria-hidden="true"><path d="M15 1 L4 26 h9 l-4 21 L21 20 h-9 l4 -19 z" fill="#a8501d"/></svg><span>Flag</span></h2>
+<div class="spoiler"><button class="spoiler-btn" type="button">click to reveal the flag</button><code class="spoiler-flag">RAIJIN{7h3_d4rk_fr4m3_k3p7_4ll_7h3_l3773r5_7h3_n1gh7_5h1f7_c0uldn7_533}</code></div>
+<h2><svg class="bolt" viewBox="0 0 24 48" aria-hidden="true"><path d="M15 1 L4 26 h9 l-4 21 L21 20 h-9 l4 -19 z" fill="#a8501d"/></svg><span>Lessons Learned</span></h2>
+<ul><li>A frame that is visually black is not empty. Split the container before you look at pixels.</li><li>Camera shake is a solvable problem: the door markers are the registration key, and averaging</li></ul>
+<p>after the realign is what turns ten noisy frames into one readable image.</p>
+<ul><li>Read a shuffled payload by its tag, never by its position on the screen.</li><li>The alternative path is a morphological stroke filter over a tile lattice, which also works but</li></ul>
+<p>needs the tiles re-latticed first.</p>
+<ul><li>The full exploit script is not reproduced here, the commands above are the path that produced the flag.</li></ul>
+<h2><svg class="bolt" viewBox="0 0 24 48" aria-hidden="true"><path d="M15 1 L4 26 h9 l-4 21 L21 20 h-9 l4 -19 z" fill="#a8501d"/></svg><span>References</span></h2>
+<ul><li>The challenge instance and the APNG container</li><li>PNG chunk layout, <code>acTL</code>, <code>fcTL</code> and <code>fdAT</code> frames</li><li>OpenCV morphological opening for single pixel stroke cleanup</li></ul>
+<hr>
+<p>THUNDER. LIGHTNING. FURY.</p></article>
+  <div class="pager"><a href="2nd-shift.html"><span>previous</span>2nd Shift</a><a href="are-you-human.html" style="text-align:right"><span>next</span>Are You Human?</a></div>
+  <p class="closing"><svg class="boltmark" viewBox="0 0 24 48" aria-hidden="true">
+    <path d="M15 1 L4 26 h9 l-4 21 L21 20 h-9 l4 -19 z"/></svg>Thunder. Lightning. Fury.</p>
+</div>
+<script>
+(function(){
+  var reveal=function(el){el.classList.add('revealed')};
+  document.querySelectorAll('.spoiler-btn').forEach(function(b){
+    b.addEventListener('click',function(){reveal(b.parentElement)});
+  });
+  document.querySelectorAll('.spoiler-inline').forEach(function(s){
+    s.addEventListener('click',function(){reveal(s)});
+  });
+  document.querySelectorAll('.shot-cover').forEach(function(b){
+    b.addEventListener('click',function(){b.parentElement.classList.add('revealed')});
+  });
+})();
+</script>
+
+</body>
+</html>

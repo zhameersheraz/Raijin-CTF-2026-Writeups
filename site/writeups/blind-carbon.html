@@ -1,0 +1,177 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Blind Carbon &middot; RAIJIN CTF 2026</title>
+<meta name="description" content="Blind Carbon writeup: Forensics, 100 points.">
+<link rel="icon" href="../assets/art/favicon.svg" type="image/svg+xml">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=DM+Serif+Display&family=Shippori+Mincho:wght@500;700&family=Outfit:wght@300;400;500;600&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="../theme.css?v=4?v=3">
+</head>
+<body>
+<div class="top"><div class="wrap">
+  <a class="brand" href="../index.html"><b>RAIJIN</b> <span class="jp">CTF 2026</span></a>
+  <nav>
+    <a href="../index.html#tree">Catalogue</a>
+    <a href="../index.html#index">Writeup index</a>
+    <a href="../index.html#creators">Creators</a>
+  </nav>
+</div></div>
+
+<div class="wrap-page">
+  <div class="crumb"><a href="../index.html">RAIJIN CTF 2026</a> &rsaquo; <a href="../index.html#index">writeups</a> &rsaquo; Forensics</div>
+  <div class="page-head">
+    <img class="storm" src="../assets/art/storm-page.jpg" alt="">
+    <div class="inner">
+    <p class="eyebrow">Forensics &middot; Medium &middot; 100 points</p>
+    <h1>Blind Carbon</h1>
+    <p class="byline">Solved by zshrc, Zeraxis.</p>
+    <div class="meta-grid">
+      <div><span>Author / Team</span><b>Zeraxis (player zshrc)</b></div>
+      <div><span>Category</span><b>Forensics</b></div>
+      <div><span>Difficulty</span><b>Medium</b></div>
+      <div><span>Points</span><b>100</b></div>
+    </div>
+    </div>
+  </div>
+  <article><h2><svg class="bolt" viewBox="0 0 24 48" aria-hidden="true"><path d="M15 1 L4 26 h9 l-4 21 L21 20 h-9 l4 -19 z" fill="#a8501d"/></svg><span>Challenge Overview</span></h2>
+<p>A quality inspection job with the paper trail still half paper. The package was a macro enabled Word file, a binary receipt and two carbon copies of an inspection sheet. The macro builds a manifest from 32 content controls, hashes it and uses that hash as the AES-256-GCM key for the receipt, so the whole challenge was about recovering 32 letters from images of carbon paper. The carbons had been scanned, shuffled, some rows flipped, some punches missing, and one of the two had been fed into the scanner upside down.</p>
+<p><strong>What was provided:</strong> <code>inspection.docm</code>, <code>receipt.bin</code>, and the scanned blue and pink carbon copies of the inspection sheet.</p>
+<h2><svg class="bolt" viewBox="0 0 24 48" aria-hidden="true"><path d="M15 1 L4 26 h9 l-4 21 L21 20 h-9 l4 -19 z" fill="#a8501d"/></svg><span>Initial Analysis</span></h2>
+<p>The macro is the specification of the answer, so I started there. Extracting the VBA showed it walking the content controls, taking one letter from each, sorting by control ID and concatenating them into a manifest string. The key was <code>SHA-256("BC/inspection/v1\n" + manifest)</code> and the receipt was AES-256-GCM with that key, so a wrong manifest fails the authentication tag and there is no way to brute force it. The challenge reduces to one question: what are the 32 letters.</p>
+<p>The paper side gives the answer away if you know how carbon paper behaves. Every row of the master sheet carries four checkboxes labelled A to D and a pair of 16 slot dot patterns on the left and right edges, the die punches. A carbon copy therefore carries the same information twice, once in the punch pattern and once in the marks themselves.</p>
+<h2><svg class="bolt" viewBox="0 0 24 48" aria-hidden="true"><path d="M15 1 L4 26 h9 l-4 21 L21 20 h-9 l4 -19 z" fill="#a8501d"/></svg><span>Methodology</span></h2>
+<p>The plan was to treat the two carbons as a geometric problem and then as a voting problem.</p>
+<ul><li>The four corner squares of the master carry 1 to 4 dots, a fingerprint per corner that fixes orientation.</li><li>Once orientation is known, both carbons can be warped onto the master coordinates.</li><li>Row matching had to be an assignment problem, not nearest neighbour, since every row is used once.</li><li>Each carbon row carries two marks, and only the real one appears on both carbons, so intersecting them gives one letter per row.</li><li>The letters are then mapped to control IDs, not to row order, and the manifest follows the macro's order.</li></ul>
+<h2><svg class="bolt" viewBox="0 0 24 48" aria-hidden="true"><path d="M15 1 L4 26 h9 l-4 21 L21 20 h-9 l4 -19 z" fill="#a8501d"/></svg><span>Exploitation / Solution</span></h2>
+<h3>Step 1: The macro defines the key and the order</h3>
+<p>The macro reads 32 content controls, sorts them by control ID and joins one letter from each. The joined string is hashed together with a domain separator to produce the AES-256-GCM key for <code>receipt.bin</code>.</p>
+<pre class="console" data-label="KALI"><code>(zham㉿kali)-[/media/sf_downloads]
+$ python3 extract_macro.py inspection.docm
+[+] 32 content controls, IDs 669, 814, 875, ...
+[+] manifest = concat(letter(cc)) sorted by cc.ID
+[+] key = sha256(&quot;BC/inspection/v1\n&quot; + manifest), AES-256-GCM</code></pre>
+<pre class="python" data-label="PYTHON"><code>import hashlib
+
+CC_IDS = [669, 814, 875]  # ... 29 more, extracted from the docm
+
+def derive_key(manifest):
+    return hashlib.sha256(b&quot;BC/inspection/v1\n&quot; + manifest.encode()).digest()
+
+def build_manifest(letter_by_id):
+    return &quot;&quot;.join(letter_by_id[cid] for cid in sorted(letter_by_id))</code></pre>
+<h3>Step 2: The master sheet gives the geometry</h3>
+<p>Inside the docx there is a master sheet with 32 rows. Each row has four checkboxes, A to D, and a pair of 16 slot dot patterns on the left and right edges. The corner squares carry 1 to 4 dots, which is what makes the orientation recoverable.</p>
+<pre class="console" data-label="KALI"><code>(zham㉿kali)-[/media/sf_downloads]
+$ python3 master.py inspection.docm
+[+] master sheet: 32 rows, 4 checkboxes each (A-D)
+[+] edge punch patterns: 16 slots per side
+[+] corner dots: TL=1 TR=2 BL=3 BR=4</code></pre>
+<pre class="python" data-label="PYTHON"><code>def master_rows(docx):
+    sheet = read_sheet(docx, &quot;master&quot;)        # 32 rows, 4 checkboxes each
+    for row in sheet:
+        yield {&quot;punches&quot;: edge_patterns(row), &quot;choices&quot;: checkbox_slots(row)}</code></pre>
+<h3>Step 3: Aligning the two carbons</h3>
+<p>Both carbons were warped onto the master coordinates. The blue one matched the master orientation. The pink one was rotated 180 degrees, which the corner dot counts showed immediately, since only one orientation puts 1, 2, 3 and 4 in the right corners.</p>
+<pre class="console" data-label="KALI"><code>(zham㉿kali)-[/media/sf_downloads]
+$ python3 align.py blue.png pink.png master.png
+[+] blue  corner dots as scanned : 1 2 3 4  -&gt; orientation OK
+[+] pink  corner dots as scanned : 2 4 1 3  -&gt; needs 180 deg rotation
+[+] blue  warped onto master coordinates, 32 rows found
+[+] pink  warped onto master coordinates, 32 rows found</code></pre>
+<pre class="python" data-label="PYTHON"><code>import numpy as np
+
+CORNERS = {&quot;TL&quot;: (0, 0), &quot;TR&quot;: (0, -1), &quot;BL&quot;: (-1, 0), &quot;BR&quot;: (-1, -1)}
+EXPECT = {&quot;TL&quot;: 1, &quot;TR&quot;: 2, &quot;BL&quot;: 3, &quot;BR&quot;: 4}
+FLIP = {&quot;TL&quot;: &quot;BR&quot;, &quot;TR&quot;: &quot;BL&quot;, &quot;BL&quot;: &quot;TR&quot;, &quot;BR&quot;: &quot;TL&quot;}
+
+def count_dots(square):
+    return int(np.count_nonzero(square &lt; 128))
+
+def orientation(img):
+    got = {k: count_dots(img[sl]) for k, sl in CORNERS.items()}
+    if all(got[k] == EXPECT[k] for k in EXPECT):
+        return 0
+    if all(got[k] == EXPECT[FLIP[k]] for k in EXPECT):
+        return 180
+    raise ValueError(&quot;corner fingerprint does not match any orientation&quot;)</code></pre>
+<h3>Step 4: Matching the rows</h3>
+<p>The carbon rows were shuffled and some strips were flipped, which mirrors the dot pattern and reverses the A to D order. Some dots were missing too. Matching was done on the dot pattern with an optimal one to one assignment, and the flips were undone afterwards.</p>
+<pre class="console" data-label="KALI"><code>(zham㉿kali)-[/media/sf_downloads]
+$ python3 match_rows.py
+[+] blue: 32 rows -&gt; 32 master rows, optimal assignment
+[+] pink: 32 rows -&gt; 32 master rows, optimal assignment
+[+] flipped strips: blue 6, pink 11, missing dots tolerated</code></pre>
+<pre class="python" data-label="PYTHON"><code>import numpy as np
+from scipy.optimize import linear_sum_assignment
+
+def row_cost(carbon_row, master_row):
+    a, b = carbon_row.punches, master_row.punches
+    return np.count_nonzero((a == 1) &amp; (b == 0)) * 2 + np.count_nonzero((a == 0) &amp; (b == 1))
+
+def assign(carbons, masters):
+    cost = np.array([[row_cost(c, m) for m in masters] for c in carbons])
+    rows, cols = linear_sum_assignment(cost)
+    return dict(zip(rows, cols))</code></pre>
+<h3>Step 5: The real mark, then the decrypt</h3>
+<p>Every carbon row carried two marks, one from this job and one from another job. Only the real mark appears on both carbons, so intersecting the two sheets gave exactly one letter for all 32 rows, which was a good sign the assignment was right. The rows were then mapped onto their control IDs, the manifest was built in the macro's order and the receipt was decrypted.</p>
+<pre class="console" data-label="KALI"><code>(zham㉿kali)-[/media/sf_downloads]
+$ python3 intersect.py
+[+] rows with exactly one common mark: 32 / 32
+[+] row 7 : blue marks {B, D}  pink marks {B, C}  -&gt; B
+$ python3 decrypt.py
+[+] Line 01 -&gt; cc 669, Line 02 -&gt; cc 814, Line 03 -&gt; cc 875 ...
+[+] receipt.bin: AES-256-GCM, 12 byte nonce, ciphertext + 16 byte tag
+[+] tag verified: True
+[+] receipt: <span class="spoiler-inline">RAIJIN{7h3_p4p3r_k3p7_4_c0py_0f_3v3ry_ch01c3_7h3_cr3w_pr3553d_1n70_7h3_5h337}</span></code></pre>
+<pre class="python" data-label="PYTHON"><code>import hashlib
+from cryptography.hazmat.primitives.ciphers.aead import AESGCM
+
+def intersect(blue_marks, pink_marks):
+    common = set(blue_marks) &amp; set(pink_marks)
+    assert len(common) == 1, f&quot;expected one common mark, got {common}&quot;
+    return common.pop()
+
+manifest = build_manifest(letter_by_id)
+key = hashlib.sha256(b&quot;BC/inspection/v1\n&quot; + manifest.encode()).digest()
+blob = open(&quot;receipt.bin&quot;, &quot;rb&quot;).read()
+print(AESGCM(key).decrypt(blob[:12], blob[12:], None).decode())</code></pre>
+<h2><svg class="bolt" viewBox="0 0 24 48" aria-hidden="true"><path d="M15 1 L4 26 h9 l-4 21 L21 20 h-9 l4 -19 z" fill="#a8501d"/></svg><span>Flag</span></h2>
+<div class="spoiler"><button class="spoiler-btn" type="button">click to reveal the flag</button><code class="spoiler-flag">RAIJIN{7h3_p4p3r_k3p7_4_c0py_0f_3v3ry_ch01c3_7h3_cr3w_pr3553d_1n70_7h3_5h337}</code></div>
+<p>Not submitted to the CTF site. The AES-GCM authentication check passing is the confirmation that the manifest is correct.</p>
+<h2><svg class="bolt" viewBox="0 0 24 48" aria-hidden="true"><path d="M15 1 L4 26 h9 l-4 21 L21 20 h-9 l4 -19 z" fill="#a8501d"/></svg><span>Lessons Learned</span></h2>
+<ul><li>The macro is the spec. Reading it first turned a vision problem into a string recovery</li></ul>
+<p>problem with a known checksum.</p>
+<ul><li>Corner marks are orientation markers. One to four dots in the corners fixed both rotations.</li><li>A row to row match is an assignment problem. One to one optimal assignment with a cost</li></ul>
+<p>function tolerates missing dots in a way nearest neighbour matching does not.</p>
+<ul><li>Redundant copies are a voting mechanism. The mark that appears on both carbons is the</li></ul>
+<p>real one, and the intersection gave exactly one letter per row.</p>
+<ul><li>GCM turns a wrong answer into a loud failure, so a passing tag is real proof.</li></ul>
+<h2><svg class="bolt" viewBox="0 0 24 48" aria-hidden="true"><path d="M15 1 L4 26 h9 l-4 21 L21 20 h-9 l4 -19 z" fill="#a8501d"/></svg><span>References</span></h2>
+<ul><li><code>olevba</code> and oletools for the VBA macro extraction from the docm</li><li>Python 3 with numpy and scipy for the corner detection, the warping and the assignment</li><li><code>linear_sum_assignment</code> for the optimal one to one row matching</li><li>The cryptography library <code>AESGCM</code> for the receipt decryption and tag verification</li><li>Carbon paper behaviour as the reason two copies of the same sheet agree on the real mark</li></ul>
+<hr>
+<p>THUNDER. LIGHTNING. FURY.</p></article>
+  <div class="pager"><a href="audit.html"><span>previous</span>audit</a><a href="dead-drop.html" style="text-align:right"><span>next</span>Dead Drop</a></div>
+  <p class="closing"><svg class="boltmark" viewBox="0 0 24 48" aria-hidden="true">
+    <path d="M15 1 L4 26 h9 l-4 21 L21 20 h-9 l4 -19 z"/></svg>Thunder. Lightning. Fury.</p>
+</div>
+<script>
+(function(){
+  var reveal=function(el){el.classList.add('revealed')};
+  document.querySelectorAll('.spoiler-btn').forEach(function(b){
+    b.addEventListener('click',function(){reveal(b.parentElement)});
+  });
+  document.querySelectorAll('.spoiler-inline').forEach(function(s){
+    s.addEventListener('click',function(){reveal(s)});
+  });
+  document.querySelectorAll('.shot-cover').forEach(function(b){
+    b.addEventListener('click',function(){b.parentElement.classList.add('revealed')});
+  });
+})();
+</script>
+
+</body>
+</html>
