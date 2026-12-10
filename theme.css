@@ -448,6 +448,10 @@ footer .big{font-family:var(--disp);font-size:clamp(34px,6.4vw,64px);letter-spac
   -webkit-text-stroke:1px var(--line-2);line-height:1;margin-bottom:10px}
 .footgrid{display:flex;gap:28px;flex-wrap:wrap;justify-content:space-between;align-items:flex-end}
 .footgrid .jp{font-family:var(--jp);letter-spacing:.3em;font-size:13px}
+footer .src{font-family:var(--mono);font-size:11px;letter-spacing:.16em;text-transform:uppercase;
+  color:var(--muted);background:none;border:1px solid var(--line);border-radius:var(--r);
+  padding:7px 12px;display:inline-block;transition:.18s}
+footer .src:hover{color:var(--ink);border-color:var(--line-2)}
 
 /* ---------- reveal ---------- */
 .reveal{opacity:0;transform:translateY(16px);transition:opacity .65s ease,transform .65s ease}
