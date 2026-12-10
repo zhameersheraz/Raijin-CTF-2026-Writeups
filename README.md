@@ -146,11 +146,9 @@ It reads `site/writeups/*.html` and writes `writeups/<Category>/<slug>.md`, with
 
 ## Deploying
 
-Cloudflare Pages, static, no build command, output directory `site`.
+Cloudflare Pages is connected to this repository, so every push to `main` is built and published. The build has no command and the output directory is `site`, which means the files in `site/` are what the site serves.
 
-```
-npx wrangler pages deploy site --project-name raijin-ctf-2026-writeups --branch main
-```
+The live site is <https://raijin-ctf-2026-writeups.pages.dev>.
 
 ## Credit
 
